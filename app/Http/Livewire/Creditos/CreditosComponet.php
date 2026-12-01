@@ -395,10 +395,21 @@ class CreditosComponet extends Component
 
     public function generarListadeCreditos()
     {
-        $creditos = CreditFolderHeader::where('company_id', Auth::user()->company_id)
+        $companyId = Auth::user()->company_id;
+        $creditos = CreditFolderHeader::where('company_id', $companyId)
             ->where('customer_id', $this->id_seleccionado)
             ->get();
+        $cuotasVencidas = CreditFolderDetail::where('company_id', $companyId)
+            ->whereIn('code_folder_header', $creditos->pluck('code'))
+            ->where('status', 'PENDIENTE')
+            ->where('date_vencimiento', '<', date('Y-m-d'))
+            ->get(['id', 'code_folder_header'])
+            ->groupBy('code_folder_header');
+
         foreach ($creditos as $value) {
+            $value->mora_pendiente = $cuotasVencidas->get($value->code, collect())->sum(function ($cuota) {
+                return BaseController::calculoInteresMoraLetraValorMensual($cuota->id);
+            });
             $value->valorDeve = CreditFolderDetail::where('code_folder_header', $value->code)->where('status', 'PENDIENTE')->sum('valor_cuota');
             $value->totalLetrasImpagas = CreditFolderDetail::where('code_folder_header', $value->code)->where('status', 'PENDIENTE')->count();
             $value->pagare = false;

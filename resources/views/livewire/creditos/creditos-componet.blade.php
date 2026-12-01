@@ -264,6 +264,8 @@
                                         <th>VALOR CREDITO</th>
                                         <th>VALOR GASTOS</th>
                                         <th>DEBE</th>
+                                        <th>MORA PENDIENTE</th>
+                                        <th>TOTAL</th>
                                         <th>ESTADO</th>
                                         <th>DOCUMENTACION</th>
                                         <th>ACCIONES</th>
@@ -303,6 +305,12 @@
                                             $ {{ $credit->valorDeve }}
                                         </td>
                                         <td>
+                                            $ {{ number_format($credit->mora_pendiente ?? 0, 2) }}
+                                        </td>
+                                        <td>
+                                            $ {{ number_format($credit->valorDeve + ($credit->mora_pendiente ?? 0), 2) }}
+                                        </td>
+                                        <td>
                                             @if ($credit->totalLetrasImpagas > 0)
                                             <span class="badge bg-{{ config('constants.STATUS_PRESTAMO.' . $credit->status . '.color') }}">
                                                 {{ config('constants.STATUS_PRESTAMO.' . $credit->status . '.label') }}
@@ -313,43 +321,43 @@
                                         </td>
                                         <td class="text-center">
                                             @if ($credit->status == 'ENTREGADO' || $credit->status =='APROBADO' || $credit->status =='ENPRUEBA')
-                                            <a class="btn btn-info btn-sm" href="{{ URL::to('credit/printDetalleCredito/' . $credit->id) }}" title="Tabla de Amortización">
+                                            <a class="btn btn-xs btn-info" href="{{ URL::to('credit/printDetalleCredito/' . $credit->id) }}" title="Tabla de Amortización">
                                                 <i class="far fa-file-pdf"></i>
                                             </a>
                                             @if ($credit->contrato)
-                                            <a class="btn btn-info btn-sm" wire:click="exportarContrato({{ $credit->id }})" title="Contrato">
+                                            <a class="btn btn-xs btn-info" wire:click="exportarContrato({{ $credit->id }})" title="Contrato">
                                                 <i class="far fa-file-pdf"></i>
                                             </a>
                                             @endif
 
                                             @if ($credit->letraCambio)
-                                            <a class="btn btn-success btn-sm" href="{{ URL::to('credit/print/letra/' . $credit->id) }}" title="Letra de Cambio">
+                                            <a class="btn btn-xs btn-success" href="{{ URL::to('credit/print/letra/' . $credit->id) }}" title="Letra de Cambio">
                                                 <i class="far fa-file-alt"></i>
                                             </a>
                                             @endif
                                             @if ($credit->pagare)
-                                            <a class="btn btn-warning btn-sm" href="{{ URL::to('credit/print/pagare/' . $credit->id) }}" title="Pagaré">
+                                            <a class="btn btn-xs btn-warning" href="{{ URL::to('credit/print/pagare/' . $credit->id) }}" title="Pagaré">
                                                 <i class="far fa-file-alt"></i>
                                             </a>
                                             @endif
-                                            <a class="btn btn-sm btn-danger" href="{{ URL::to('credit/pdfVerEncaje/' . $credit->id) }}" title="Encaje">
+                                            <a class="btn btn-xs btn-danger" href="{{ URL::to('credit/pdfVerEncaje/' . $credit->id) }}" title="Encaje">
                                                 <i class="far fa-file-alt"></i>
                                             </a>
                                             @elseif($credit->totalLetrasImpagas == 0)
-                                            <a class="btn btn-info btn-sm" href="{{ URL::to('credit/printDetalleCredito/' . $credit->id) }}" title="Tabla de Amortización">
+                                            <a class="btn btn-xs btn-info" href="{{ URL::to('credit/printDetalleCredito/' . $credit->id) }}" title="Tabla de Amortización">
                                                 <i class="far fa-file-pdf"></i>
                                             </a>
                                             @if ($credit->letraCambio)
-                                            <a class="btn btn-success btn-sm" href="{{ URL::to('credit/print/letra/' . $credit->id) }}" title="Letra de Cambio">
+                                            <a class="btn btn-xs btn-success" href="{{ URL::to('credit/print/letra/' . $credit->id) }}" title="Letra de Cambio">
                                                 <i class="far fa-file-alt"></i>
                                             </a>
                                             @endif
                                             @if ($credit->pagare)
-                                            <a class="btn btn-warning btn-sm" href="{{ URL::to('credit/print/pagare/' . $credit->id) }}" title="Pagaré">
+                                            <a class="btn btn-xs btn-warning" href="{{ URL::to('credit/print/pagare/' . $credit->id) }}" title="Pagaré">
                                                 <i class="far fa-file-alt"></i>
                                             </a>
                                             @endif
-                                            <a class="btn btn-sm btn-danger" href="{{ URL::to('credit/pdfVerEncaje/' . $credit->id) }}" title="Encaje">
+                                            <a class="btn btn-xs btn-danger" href="{{ URL::to('credit/pdfVerEncaje/' . $credit->id) }}" title="Encaje">
                                                 <i class="far fa-file-alt"></i>
                                             </a>
                                             @endif
@@ -361,7 +369,7 @@
 
 
 
-                                            <a wire:click="notificacionReversoCredito({{ $credit->id }})" class="btn btn-sm btn-warning" style="color: white;">
+                                            <a wire:click="notificacionReversoCredito({{ $credit->id }})" class="btn btn-xs btn-warning" style="color: white;">
                                                 <i class="fas fa-thumbs-down"></i> Reversar Aprobación
                                             </a>
 
@@ -370,14 +378,14 @@
 
                                             @if($credit->valor_liquidar > 0)
                                             @if ($credit->totalLetrasImpagas > 0)
-                                            <a wire:click="novacionNotificar({{ $credit->id }})" class="btn btn-sm btn-success" style="color: white;">
+                                            <a wire:click="novacionNotificar({{ $credit->id }})" class="btn btn-xs btn-success" style="color: white;">
                                                 <i class="fas fa-hand-holding-usd"></i>Pagar Valores
                                             </a>
                                             @endif
                                             @endif
 
                                             @if($credit->valor_novacion > 0)
-                                            <a class="btn btn-sm btn-info" data-bs-toggle="modal" data-bs-target="#modalGeneral4" title="Pago Crédito" wire:click="generarNuevoNovacion({{ $credit->id }})" style="color: white;">
+                                            <a class="btn btn-xs btn-info" data-bs-toggle="modal" data-bs-target="#modalGeneral4" title="Pago Crédito" wire:click="generarNuevoNovacion({{ $credit->id }})" style="color: white;">
                                                 <i class="far fa-money-bill-alt"></i>Generar Novación
                                             </a>
 
@@ -385,7 +393,7 @@
 
                                             @if ($credit->totalLetrasImpagas > 0)
                                             @if ($credit->status == 'APROBADO')
-                                            <a data-bs-toggle="modal" data-bs-target="#modalGeneral6" class="btn btn-xs btn-success" title="Entregarc Credito {{ $credit->code }}" wire:click="entregarDineroModal({{ $credit->id }})" style="color: white;">
+                                            <a data-bs-toggle="modal" data-bs-target="#modalGeneral6" class="btn btn-xs btn-success" title="Entregar credito {{ $credit->code }}" wire:click="entregarDineroModal({{ $credit->id }})" style="color: white;">
                                                 <i class="fas fa-hand-holding-usd" style="color: white;"></i> Entregar Dinero
                                             </a>
                                             @endif
@@ -395,15 +403,15 @@
                                             </button>
                                             @endif
                                             <!--@if ($credit->status == 'ENTREGADO' || $credit->status == 'ENPRUEBA')
-                                            <a class="btn btn-sm btn-danger" data-bs-toggle="modal" data-bs-target="#modalPagos" title="Pago Crédito" wire:click="cargarDatosPrestamo({{ $credit->id }})" style="color: white;">
+                                            <a class="btn btn-xs btn-danger" data-bs-toggle="modal" data-bs-target="#modalPagos" title="Pago Crédito" wire:click="cargarDatosPrestamo({{ $credit->id }})" style="color: white;">
                                                 <i class="far fa-money-bill-alt"></i> Pagar
                                             </a>
                                             @if(Auth::user()->permiso_credito_aprobar)
-                                            <a class="btn btn-sm btn-info" data-bs-toggle="modal" data-bs-target="#modalGeneral3" title="Pago Crédito" wire:click="cargarDatosNovacion({{ $credit->id }})" style="color: white;">
+                                            <a class="btn btn-xs btn-info" data-bs-toggle="modal" data-bs-target="#modalGeneral3" title="Pago Crédito" wire:click="cargarDatosNovacion({{ $credit->id }})" style="color: white;">
                                                 <i class="far fa-money-bill-alt"></i> Novación
                                             </a>
                                             @endif
-                                            <a class="btn btn-sm btn-dark" data-bs-toggle="modal" data-bs-target="#modalGeneral5" title="Liquidar Credito" wire:click="liquidarDeuda({{ $credit->id }})" style="color: white;">
+                                            <a class="btn btn-xs btn-dark" data-bs-toggle="modal" data-bs-target="#modalGeneral5" title="Liquidar Credito" wire:click="liquidarDeuda({{ $credit->id }})" style="color: white;">
                                                 <i class="fas fa-unlock-alt"></i> Liquidar Credito
                                             </a>
                                             @endif-->
@@ -417,17 +425,17 @@
 
                                                 @else
 
-                                                <a class="btn btn-sm btn-danger" data-bs-toggle="modal" data-bs-target="#modalPagos" title="Pago Crédito" wire:click="cargarDatosPrestamo({{ $credit->id }})" style="color: white;">
+                                                <a class="btn btn-xs btn-danger" data-bs-toggle="modal" data-bs-target="#modalPagos" title="Pago Crédito" wire:click="cargarDatosPrestamo({{ $credit->id }})" style="color: white;">
                                                     <i class="far fa-money-bill-alt"></i> Pagar
                                                 </a>
 
                                                 @if(Auth::user()->permiso_credito_aprobar)
-                                                <a class="btn btn-sm btn-info" data-bs-toggle="modal" data-bs-target="#modalGeneral3" title="Pago Crédito" wire:click="cargarDatosNovacion({{ $credit->id }})" style="color: white;">
+                                                <a class="btn btn-xs btn-info" data-bs-toggle="modal" data-bs-target="#modalGeneral3" title="Pago Crédito" wire:click="cargarDatosNovacion({{ $credit->id }})" style="color: white;">
                                                     <i class="far fa-money-bill-alt"></i> Novación
                                                 </a>
                                                 @endif
 
-                                                <a class="btn btn-sm btn-dark" data-bs-toggle="modal" data-bs-target="#modalGeneral5" title="Liquidar Credito" wire:click="liquidarDeuda({{ $credit->id }})" style="color: white;">
+                                                <a class="btn btn-xs btn-dark" data-bs-toggle="modal" data-bs-target="#modalGeneral5" title="Liquidar Credito" wire:click="liquidarDeuda({{ $credit->id }})" style="color: white;">
                                                     <i class="fas fa-unlock-alt"></i> Liquidar Credito
                                                 </a>
 
@@ -448,12 +456,12 @@
                                             </a>
                                             @endif
                                             @else
-                                            <a class="btn btn-success btn-sm" wire:click="generatePdfLiquidado({{ $credit->id }})" title="Recibo de Pago">
+                                            <a class="btn btn-xs btn-success" wire:click="generatePdfLiquidado({{ $credit->id }})" title="Recibo de Pago">
                                                 <i class="far fa-file-alt"></i>
                                             </a>
 
                                             @endif
-                                            <a data-bs-toggle="modal" data-bs-target="#modalGeneral1" wire:click="seleccionarCredito({{ $credit->id }})" class="btn btn-sm btn-warning">
+                                            <a data-bs-toggle="modal" data-bs-target="#modalGeneral1" wire:click="seleccionarCredito({{ $credit->id }})" class="btn btn-xs btn-warning" title="Archivos del credito" aria-label="Archivos del credito">
                                                 <i class="fa fa-paperclip"></i>
                                             </a>
                                         </td>

@@ -1,5 +1,6 @@
 @extends('layouts.app')
 @section('title', 'Creditos')
+@section('sidebar_state', 'app-sidebar-minified')
 @section('custom_css_rules')
 <link href="{{ asset('css/savings.css') }}" rel="stylesheet">
 <link href="{{ asset('css/loans.css') }}" rel="stylesheet">
