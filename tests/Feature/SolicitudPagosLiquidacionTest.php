@@ -15,6 +15,48 @@ class SolicitudPagosLiquidacionTest extends TestCase
 {
     use \Tests\Concerns\ContabilidadDePrueba;
 
+    public function testLiquidationModalIncludesLateInterestOnlyForOverdueInstallments()
+    {
+        Company::findOrFail(10)->update(['porcentaje_mora' => 10]);
+        CreditFolderDetail::findOrFail(1)->update([
+            'date_vencimiento' => date('Y-m-d', strtotime('-30 days')),
+            'interes_mora' => 99,
+        ]);
+        CreditFolderDetail::findOrFail(2)->update([
+            'date_vencimiento' => date('Y-m-d', strtotime('+1 day')),
+            'interes_mora' => 99,
+        ]);
+
+        $component = new \App\Http\Livewire\Creditos\CreditosComponet;
+        $component->id_seleccionado = 1;
+        $component->generarListadeCreditos();
+        $component->liquidarDeuda(1);
+
+        $this->assertEquals($component->listaCreditos->first()->mora_pendiente, $component->moraLiquidar);
+        $this->assertEquals(10, $component->detalleLiquidar[0]['mora']);
+        $this->assertEquals(0, $component->detalleLiquidar[1]['mora']);
+        $this->assertEquals(10, $component->moraLiquidar);
+        $this->assertEquals(210, $component->totalLiquidar);
+    }
+
+    public function testApprovalUsesQuotedLateInterestForEachInstallment()
+    {
+        $payment = $this->payment(212.50, 'TRANSFERENCIA', [
+            'detalle_liquidacion' => [
+                1 => ['interes' => 0, 'mora' => 12.50, 'total' => 112.50],
+                2 => ['interes' => 0, 'mora' => 0, 'total' => 100],
+            ],
+        ]);
+
+        $this->approve();
+
+        $this->assertEquals(1, $payment->fresh()->solicitado);
+        $this->assertEquals(12.50, CreditFolderDetail::findOrFail(1)->interes_mora);
+        $this->assertEquals(112.50, CreditFolderDetail::findOrFail(1)->valor_final);
+        $this->assertEquals(100, CreditFolderDetail::findOrFail(2)->valor_final);
+        $this->assertEquals(212.50, CustomerMovimiento::sum('valor_movimiento'));
+    }
+
     public function testApprovalCommitsLiquidationWithUnbalancedAccounting()
     {
         $this->habilitarContabilidadDePrueba();

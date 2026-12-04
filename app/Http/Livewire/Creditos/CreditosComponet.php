@@ -145,7 +145,7 @@ class CreditosComponet extends Component
     public $desgravamenLiquidar = '';
     public $interesLiquidar = '';
     public $totalLiquidar = '';
-    public $feacha_actualLiquidar = '';
+    public $moraLiquidar = 0;
     public $detalleLiquidar = [];
     public $carpetaLiquidar = '';
     public $formasPagarCredito = [];
@@ -403,13 +403,13 @@ class CreditosComponet extends Component
             ->whereIn('code_folder_header', $creditos->pluck('code'))
             ->where('status', 'PENDIENTE')
             ->where('date_vencimiento', '<', date('Y-m-d'))
-            ->get(['id', 'code_folder_header'])
+            ->get(['id', 'code_folder_header', 'date_vencimiento'])
             ->groupBy('code_folder_header');
 
         foreach ($creditos as $value) {
-            $value->mora_pendiente = $cuotasVencidas->get($value->code, collect())->sum(function ($cuota) {
-                return BaseController::calculoInteresMoraLetraValorMensual($cuota->id);
-            });
+            $value->mora_pendiente = array_sum(\App\Services\LiquidacionCredito::moraPendientePorCuota(
+                $cuotasVencidas->get($value->code, collect())
+            ));
             $value->valorDeve = CreditFolderDetail::where('code_folder_header', $value->code)->where('status', 'PENDIENTE')->sum('valor_cuota');
             $value->totalLetrasImpagas = CreditFolderDetail::where('code_folder_header', $value->code)->where('status', 'PENDIENTE')->count();
             $value->pagare = false;
@@ -4006,57 +4006,31 @@ class CreditosComponet extends Component
 
     public function liquidarDeuda($id)
     {
-        $this->capitalLiquidar = '';
-        $this->desgravamenLiquidar = '';
-        $this->interesLiquidar = '';
-        $this->totalLiquidar = '';
-        $this->feacha_actualLiquidar = '';
-        $this->detalleLiquidar = [];
-        $this->formasPagarCreditoLiquidar = [];
-        $this->carpetaLiquidar = '';
-        $header = CreditFolderHeader::find($id);
-        if ($header->cuotas_pagar <= 12) {
-            $cuotas = 6;
-        } else {
-            if (($header->cuotas_pagar % 2) == 0) {
-                $cuotas = $header->cuotas_pagar / 2;
-            } else {
-                $cuotas = ((int) ($header->cuotas_pagar / 2)) + 1;
-            }
-        }
-        $detalle = CreditFolderDetail::where('company_id', Auth::user()->company_id)
-            ->where('code_folder_header', $header->code)
-            ->where('status', 'PENDIENTE')
-            ->get();
-        foreach ($detalle as $detail) {
-            if ($detail->numero_cuota <= $cuotas) {
-                $detail->cobro = true;
-            } else {
-                $detail->cobro = false;
-            }
-        }
-        $capital = CreditFolderDetail::where('company_id', Auth::user()->company_id)
-            ->where('code_folder_header', $header->code)
-            ->where('status', 'PENDIENTE')
-            ->sum('capital_amortizado');
-        $desgravamen = CreditFolderDetail::where('company_id', Auth::user()->company_id)
-            ->where('code_folder_header', $header->code)
-            ->where('status', 'PENDIENTE')
-            ->sum('fondo_desgravamen');
-        $interes = CreditFolderDetail::where('company_id', Auth::user()->company_id)
-            ->where('code_folder_header', $header->code)
-            ->where('status', 'PENDIENTE')
-            ->where('numero_cuota', '<=', $cuotas)
-            ->sum('interes_periodo');
-        $total = (float) round(($capital + $desgravamen + $interes), 2);
+        $header = CreditFolderHeader::where('company_id', Auth::user()->company_id)->findOrFail($id);
+        $detalle = $this->cuotasPendientesLiquidacion($header)->get();
+        $calculo = \App\Services\LiquidacionCredito::calcular($header, $detalle);
 
-        $this->capitalLiquidar = (float) round($capital, 2);
-        $this->desgravamenLiquidar = (float) round($desgravamen, 2);
-        $this->interesLiquidar = (float) round($interes, 2);
-        $this->totalLiquidar = $total;
-        $this->feacha_actualLiquidar = date('Y-m-d');
-        $this->detalleLiquidar = $detalle;
+        $this->capitalLiquidar = round($detalle->sum('capital_amortizado'), 2);
+        $this->desgravamenLiquidar = round($detalle->sum('fondo_desgravamen'), 2);
+        $this->interesLiquidar = round(array_sum(array_column($calculo, 'interes')), 2);
+        $this->moraLiquidar = round(array_sum(array_column($calculo, 'mora')), 2);
+        $this->totalLiquidar = round(array_sum(array_column($calculo, 'total')), 2);
+        $this->detalleLiquidar = $detalle->map(function ($cuota) use ($calculo) {
+            return array_merge($cuota->only([
+                'numero_cuota', 'date_vencimiento', 'capital_amortizado', 'fondo_desgravamen',
+            ]), $calculo[$cuota->id]);
+        })->all();
         $this->carpetaLiquidar = $id;
+        $this->formasPagarCreditoLiquidar = [];
+        $this->reset(['formaPagoLiquidar', 'valor_forma_pago_liquidar', 'banco_pago_id', 'numero_comprobante']);
+    }
+
+    private function cuotasPendientesLiquidacion($header)
+    {
+        return CreditFolderDetail::where('company_id', $header->company_id)
+            ->where('code_folder_header', $header->code)
+            ->where('status', 'PENDIENTE')
+            ->orderBy('numero_cuota');
     }
 
     /*public function guardarLiquidacion()
@@ -4472,6 +4446,13 @@ class CreditosComponet extends Component
 
     public function guardarLiquidacion()
     {
+        DB::transaction(function () {
+            $this->registrarLiquidacion();
+        });
+    }
+
+    private function registrarLiquidacion()
+    {
         $valorPagado = 0;
 
         foreach ($this->formasPagarCreditoLiquidar as $formasPago) {
@@ -4479,9 +4460,13 @@ class CreditosComponet extends Component
         }
 
         $valorPagado = (float) round($valorPagado, 2);
-        $totalLiquidar = (float) round($this->totalLiquidar, 2);
+        $header = CreditFolderHeader::where('company_id', Auth::user()->company_id)
+            ->lockForUpdate()->findOrFail($this->carpetaLiquidar);
+        $detalle = $this->cuotasPendientesLiquidacion($header)->lockForUpdate()->get();
+        $calculo = \App\Services\LiquidacionCredito::calcular($header, $detalle);
+        $totalLiquidar = round(array_sum(array_column($calculo, 'total')), 2);
 
-        if ($valorPagado != $totalLiquidar) {
+        if ($valorPagado != $totalLiquidar || $detalle->isEmpty() || $header->status === 'PAGADO') {
 
             $data = [
                 'titulo' => 'Notificación',
@@ -4523,20 +4508,13 @@ class CreditosComponet extends Component
         if ($this->verBotonlistaPrestamos == false) {
             return;
         }
-        $id = $this->carpetaLiquidar;
-
-        $header = CreditFolderHeader::find($id);
-
-        if (!$header) {
-
-            $data = [
+        if (RegistroFormasLiquidacion::where('company_id', $header->company_id)
+            ->where('liquidacion_id', $header->id)->where('solicitado', 3)->exists()) {
+            $this->dispatchBrowserEvent('alerta', [
                 'titulo' => 'Notificación',
                 'color' => 'danger',
-                'mensaje' => 'No se encontró la información del crédito'
-            ];
-
-            $this->dispatchBrowserEvent('alerta', $data);
-
+                'mensaje' => 'El crédito ya tiene una solicitud de liquidación pendiente.',
+            ]);
             return;
         }
 
@@ -4559,6 +4537,23 @@ class CreditosComponet extends Component
 
         $estadoSolicitud = $existeTransferencia ? 3 : 0;
 
+        if (!$existeTransferencia) {
+            $customer = Customer::where('company_id', $header->company_id)->find($header->customer_id);
+            $transaction = TypeTransaction::where('company_id', $header->company_id)
+                ->where('name_corto', 'LIC')->first();
+
+            if (!$customer || !$transaction) {
+                $this->dispatchBrowserEvent('alerta', [
+                    'titulo' => 'Notificación',
+                    'color' => 'danger',
+                    'mensaje' => $customer
+                        ? 'No se encontró la transacción de liquidación'
+                        : 'No se encontró la información del cliente',
+                ]);
+                return;
+            }
+        }
+
         foreach ($this->formasPagarCreditoLiquidar as $formasPago) {
 
             $formaNombre = strtoupper(
@@ -4580,6 +4575,7 @@ class CreditosComponet extends Component
                 $header->id,
 
                 'liquidacion' => 1,
+                'detalle_liquidacion' => $existeTransferencia ? $calculo : null,
 
                 'forma_pago' =>
                 $formasPago['formaName'],
@@ -4657,40 +4653,10 @@ class CreditosComponet extends Component
             );
 
             $this->formasPagarCreditoLiquidar = [];
+            $this->dispatchBrowserEvent('liquidacion-guardada');
 
             return;
         }
-
-        if ($header->cuotas_pagar <= 12) {
-
-            $cuotas = 6;
-        } else {
-
-            if (($header->cuotas_pagar % 2) == 0) {
-
-                $cuotas =
-                    $header->cuotas_pagar / 2;
-            } else {
-
-                $cuotas =
-                    ((int) ($header->cuotas_pagar / 2)) + 1;
-            }
-        }
-
-        $detalle = CreditFolderDetail::where(
-            'company_id',
-            Auth::user()->company_id
-        )
-            ->where(
-                'code_folder_header',
-                $header->code
-            )
-            ->where(
-                'status',
-                'PENDIENTE'
-            )
-            ->get();
-
 
         $formasPagoNombres = collect(
             $this->formasPagarCreditoLiquidar
@@ -4700,34 +4666,8 @@ class CreditosComponet extends Component
             ->implode(' + ');
 
         foreach ($detalle as $det) {
-
-            $capital =
-                $det->capital_amortizado;
-
-            $desgravamen =
-                $det->fondo_desgravamen;
-
-
-            if ($det->numero_cuota <= $cuotas) {
-
-                $interes =
-                    $det->interes_periodo;
-            } else {
-
-                $interes = 0;
-            }
-
-
-            $pagoRealizado =
-                (float) round(
-                    (
-                        $capital +
-                        $desgravamen +
-                        $interes
-                    ),
-                    2
-                );
-
+            $pagoRealizado = $calculo[$det->id]['total'];
+            $det->interes_mora = $calculo[$det->id]['mora'];
 
             $det->valor_pagado =
                 $pagoRealizado;
@@ -4766,56 +4706,6 @@ class CreditosComponet extends Component
             $det->save();
         }
 
-
-        $customer =
-            Customer::find(
-                $header->customer_id
-            );
-
-
-        if (!$customer) {
-
-            $data = [
-                'titulo' => 'Notificación',
-                'color' => 'danger',
-                'mensaje' => 'No se encontró la información del cliente'
-            ];
-
-            $this->dispatchBrowserEvent(
-                'alerta',
-                $data
-            );
-
-            return;
-        }
-
-        $transaction =
-            TypeTransaction::where(
-                'company_id',
-                Auth::user()->company_id
-            )
-            ->where(
-                'name_corto',
-                'LIC'
-            )
-            ->first();
-
-
-        if (!$transaction) {
-
-            $data = [
-                'titulo' => 'Notificación',
-                'color' => 'danger',
-                'mensaje' => 'No se encontró la transacción de liquidación'
-            ];
-
-            $this->dispatchBrowserEvent(
-                'alerta',
-                $data
-            );
-
-            return;
-        }
 
         $tabla =
             'customer_movimientos';
@@ -4943,25 +4833,9 @@ class CreditosComponet extends Component
 
         );
 
-        $cabecera =
-            CreditFolderHeader::find(
-                $id
-            );
-
-
-        $valornew =
-            $cabecera->total_pagando +
-            $this->totalLiquidar;
-
-
-        $cabecera->total_pagando =
-            $valornew;
-
-        $cabecera->status =
-            'PAGADO';
-
-
-        $cabecera->save();
+        $header->total_pagando = round($header->total_pagando + $totalLiquidar, 2);
+        $header->status = 'PAGADO';
+        $header->save();
 
         $data = [
 
@@ -4983,6 +4857,7 @@ class CreditosComponet extends Component
         );
 
 
+        $this->dispatchBrowserEvent('liquidacion-guardada');
         $this->formasPagarCreditoLiquidar = [];
     }
 
@@ -5082,7 +4957,12 @@ class CreditosComponet extends Component
 
     public function agregarFormaPagoLiquidar()
     {
+        $this->validate(['formaPagoLiquidar' => 'required']);
         $formasPago = FormasPago::find($this->formaPagoLiquidar);
+        if (!$formasPago) {
+            $this->addError('formaPagoLiquidar', 'Selecciona una forma de pago válida.');
+            return;
+        }
 
         if ($formasPago->nombre == 'TRANSFERENCIA') {
 
@@ -5099,7 +4979,6 @@ class CreditosComponet extends Component
                 'valor_forma_pago_liquidar' => 'required|numeric|min:0.01',
             ]);
         }
-        $formasPago = FormasPago::find($this->formaPagoLiquidar);
         $nuevoDato = [
             "formaId" => $formasPago->id,
             "formaName" => $formasPago->nombre,

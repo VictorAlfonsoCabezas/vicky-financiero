@@ -148,12 +148,16 @@ class SolicitudPagosLiquidacion extends Component
 
     private function aplicarLiquidacion($detalles, $pagos, $valor, $header)
     {
-        // Mantener la regla de intereses usada por Créditos al solicitar la liquidación.
-        $limite = $header->cuotas_pagar <= 12 ? 6 : (int) ceil($header->cuotas_pagar / 2);
-        $importe = function ($d) use ($limite) {
-            return round($d->capital_amortizado + $d->fondo_desgravamen + ($d->numero_cuota <= $limite ? $d->interes_periodo : 0), 2);
-        };
-        if (abs($valor - round($detalles->sum($importe), 2)) > 0.009) $this->fallar('El importe solicitado no coincide con la liquidación actual del crédito. Revisa las cuotas antes de aprobar.');
+        $cotizacion = $pagos->first()->detalle_liquidacion;
+        $calculo = \App\Services\LiquidacionCredito::calcular($header, $detalles, $cotizacion, false);
+        $total = round(array_sum(array_column($calculo, 'total')), 2);
+
+        if ($cotizacion !== null && $cotizacion != $calculo) {
+            $this->fallar('Las cuotas cambiaron desde que se solicitó la liquidación.');
+        }
+        if (abs($valor - $total) > 0.009) {
+            $this->fallar('El importe solicitado no coincide con la liquidación del crédito. Revisa las cuotas antes de aprobar.');
+        }
         foreach (
             $pagos->filter(function ($p) {
                 return $this->esTransferencia($p);
@@ -176,7 +180,10 @@ class SolicitudPagosLiquidacion extends Component
             return $this->esTransferencia($p);
         });
         foreach ($detalles as $detalle) {
-            $detalle->valor_pagado = $importe($detalle);
+            if ($cotizacion !== null) {
+                $detalle->interes_mora = $calculo[$detalle->id]['mora'];
+            }
+            $detalle->valor_pagado = $calculo[$detalle->id]['total'];
             $detalle->valor_final = $detalle->valor_pagado;
             $detalle->status = 'PAGADA';
             $detalle->saldo_remanente = 0;

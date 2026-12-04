@@ -10,12 +10,17 @@ class RegistroFormasLiquidacion extends Model
 {
     protected $table = 'registro_formas_liquidacion';
 
+    protected $casts = [
+        'detalle_liquidacion' => 'array',
+    ];
+
     protected $fillable = [
         'company_id',
         'customer_movimientos_id',
         'customer_id',
         'liquidacion_id',
         'liquidacion',
+        'detalle_liquidacion',
         'forma_pago',
         'forma_pago_id',
         'banco_id',
