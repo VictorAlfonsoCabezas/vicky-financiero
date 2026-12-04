@@ -1,19 +1,44 @@
 <div class="savings-module loans-module">
-    <div class="savings-heading"><div><div class="text-muted small mb-1">SOCIOS / CR&Eacute;DITOS</div><h1>Cr&eacute;ditos de clientes</h1><p>Selecciona un cliente para simular un pr&eacute;stamo o consultar sus cr&eacute;ditos.</p></div><a href="/prestamos" class="btn btn-outline-primary"><i class="fa fa-sliders-h me-2"></i>Tipos de pr&eacute;stamo</a></div>
+    <div class="savings-heading">
+        <div>
+            <div class="text-muted small mb-1">SOCIOS / CR&Eacute;DITOS</div>
+            <h1>Cr&eacute;ditos de clientes</h1>
+            <p>Selecciona un cliente para simular un pr&eacute;stamo o consultar sus cr&eacute;ditos.</p>
+        </div><a href="/prestamos" class="btn btn-outline-primary"><i class="fa fa-sliders-h me-2"></i>Tipos de pr&eacute;stamo</a>
+    </div>
     <div class="row g-3">
         <div class="col-12 col-xl-3 savings-sidebar">
-            <div class="card"><div class="card-header"><h2 class="h5 mb-3">Lista de clientes</h2><input type="search" wire:model.debounce.350ms="search" class="form-control" placeholder="Nombre o documento" aria-label="Buscar cliente por nombre o documento"></div>
-            <div class="card-body p-0"><div wire:loading.delay wire:target="search,seleccionarCliente,gotoPage" class="p-3 text-primary" role="status">Cargando clientes...</div><ul class="nav nav-pills flex-column">
-            @forelse ($clientes as $cli)
-            <li class="nav-item" wire:key="credit-customer-{{ $cli->id }}"><button type="button" wire:click="seleccionarCliente({{ $cli->id }})" class="nav-link savings-customer {{ $id_seleccionado == $cli->id ? 'is-selected' : '' }}" aria-pressed="{{ $id_seleccionado == $cli->id ? 'true' : 'false' }}"><i class="fa fa-user me-1"></i><strong>{{ $cli->apellidos }} {{ $cli->nombres }}</strong><br><small>{{ $cli->numero_documento }}</small>@if($id_seleccionado == $cli->id)<span class="savings-customer-selected"><i class="fa fa-check-circle me-1"></i>Cliente seleccionado</span>@endif</button></li>
-            @empty<li class="p-4 text-muted">No se encontraron clientes.</li>@endforelse
-            </ul>{{ $clientes->links() }}</div></div>
+            <div class="card">
+                <div class="card-header">
+                    <h2 class="h5 mb-3">Lista de clientes</h2><input type="search" wire:model.debounce.350ms="search" class="form-control" placeholder="Nombre o documento" aria-label="Buscar cliente por nombre o documento">
+                </div>
+                <div class="card-body p-0">
+                    <div wire:loading.delay wire:target="search,seleccionarCliente,gotoPage" class="p-3 text-primary" role="status">Cargando clientes...</div>
+                    <ul class="nav nav-pills flex-column">
+                        @forelse ($clientes as $cli)
+                        <li class="nav-item" wire:key="credit-customer-{{ $cli->id }}"><button type="button" wire:click="seleccionarCliente({{ $cli->id }})" class="nav-link savings-customer {{ $id_seleccionado == $cli->id ? 'is-selected' : '' }}" aria-pressed="{{ $id_seleccionado == $cli->id ? 'true' : 'false' }}"><i class="fa fa-user me-1"></i><strong>{{ $cli->apellidos }} {{ $cli->nombres }}</strong><br><small>{{ $cli->numero_documento }}</small>@if($id_seleccionado == $cli->id)<span class="savings-customer-selected"><i class="fa fa-check-circle me-1"></i>Cliente seleccionado</span>@endif</button></li>
+                        @empty<li class="p-4 text-muted">No se encontraron clientes.</li>@endforelse
+                    </ul>{{ $clientes->links() }}
+                </div>
+            </div>
         </div>
-        @if (!$id_seleccionado)<div class="col-12 col-xl-9"><div class="card p-5 text-center text-muted"><i class="fa fa-user-circle fs-1 mb-3"></i><h2 class="h5">Selecciona un cliente</h2><p class="mb-0">Busca por nombre, apellido o documento para consultar sus cr&eacute;ditos.</p></div></div>@endif
+        @if (!$id_seleccionado)<div class="col-12 col-xl-9">
+            <div class="card p-5 text-center text-muted"><i class="fa fa-user-circle fs-1 mb-3"></i>
+                <h2 class="h5">Selecciona un cliente</h2>
+                <p class="mb-0">Busca por nombre, apellido o documento para consultar sus cr&eacute;ditos.</p>
+            </div>
+        </div>@endif
         @if ($this->id_seleccionado !== 0)
         <div class="col-12 col-xl-9">
             <div class="card">
-                <div class="card-header"><div class="loan-customer-summary"><div><span class="text-muted small">CLIENTE SELECCIONADO</span><h2 class="h5 mt-1 mb-1">{{ $apellidos }} {{ $nombres }}</h2><span class="text-muted">{{ optional($cliente)->numero_documento }} &middot; {{ $telefono ?: 'Sin teléfono' }}</span></div><span class="badge bg-primary">{{ $totalCreditos }} cr&eacute;ditos</span></div><div class="loan-tabs mt-3"><button type="button" wire:click="abrirCreditos" class="btn {{ $mostrarSimulador ? 'btn-primary' : 'savings-secondary-action' }}" aria-pressed="{{ $mostrarSimulador ? 'true' : 'false' }}"><i class="fa fa-calculator me-2"></i>Simulador</button><button type="button" wire:click="abrirListaCreditos" class="btn {{ $mostrarListaCreditos ? 'btn-primary' : 'savings-secondary-action' }}" aria-pressed="{{ $mostrarListaCreditos ? 'true' : 'false' }}"><i class="fa fa-list me-2"></i>Lista de cr&eacute;ditos</button></div></div>
+                <div class="card-header">
+                    <div class="loan-customer-summary">
+                        <div><span class="text-muted small">CLIENTE SELECCIONADO</span>
+                            <h2 class="h5 mt-1 mb-1">{{ $apellidos }} {{ $nombres }}</h2><span class="text-muted">{{ optional($cliente)->numero_documento }} &middot; {{ $telefono ?: 'Sin teléfono' }}</span>
+                        </div><span class="badge bg-primary">{{ $totalCreditos }} cr&eacute;ditos</span>
+                    </div>
+                    <div class="loan-tabs mt-3"><button type="button" wire:click="abrirCreditos" class="btn {{ $mostrarSimulador ? 'btn-primary' : 'savings-secondary-action' }}" aria-pressed="{{ $mostrarSimulador ? 'true' : 'false' }}"><i class="fa fa-calculator me-2"></i>Simulador</button><button type="button" wire:click="abrirListaCreditos" class="btn {{ $mostrarListaCreditos ? 'btn-primary' : 'savings-secondary-action' }}" aria-pressed="{{ $mostrarListaCreditos ? 'true' : 'false' }}"><i class="fa fa-list me-2"></i>Lista de cr&eacute;ditos</button></div>
+                </div>
                 @if ($this->mostrarSimulador)
                 <div class="card-body" style="background-color: #ededf3;">
                     <div class="tab-content">
@@ -417,29 +442,29 @@
                                             @endif-->
                                             @if ($credit->status == 'ENTREGADO' || $credit->status == 'ENPRUEBA')
 
-                                                @if ($credit->liquidacion_pendiente > 0)
+                                            @if ($credit->liquidacion_pendiente > 0)
 
-                                                <span class="badge bg-warning" style="padding: 8px; font-size: 11px;">
-                                                    <i class="fas fa-clock"></i> Liquidación en Revisión
-                                                </span>
+                                            <span class="badge bg-warning" style="padding: 8px; font-size: 11px;">
+                                                <i class="fas fa-clock"></i> Liquidación en Revisión
+                                            </span>
 
-                                                @else
+                                            @else
 
-                                                <a class="btn btn-xs btn-danger" data-bs-toggle="modal" data-bs-target="#modalPagos" title="Pago Crédito" wire:click="cargarDatosPrestamo({{ $credit->id }})" style="color: white;">
-                                                    <i class="far fa-money-bill-alt"></i> Pagar
-                                                </a>
+                                            <a class="btn btn-xs btn-danger" data-bs-toggle="modal" data-bs-target="#modalPagos" title="Pago Crédito" wire:click="cargarDatosPrestamo({{ $credit->id }})" style="color: white;">
+                                                <i class="far fa-money-bill-alt"></i> Pagar
+                                            </a>
 
-                                                @if(Auth::user()->permiso_credito_aprobar)
-                                                <a class="btn btn-xs btn-info" data-bs-toggle="modal" data-bs-target="#modalGeneral3" title="Pago Crédito" wire:click="cargarDatosNovacion({{ $credit->id }})" style="color: white;">
-                                                    <i class="far fa-money-bill-alt"></i> Novación
-                                                </a>
-                                                @endif
+                                            @if(Auth::user()->permiso_credito_aprobar)
+                                            <a class="btn btn-xs btn-info" data-bs-toggle="modal" data-bs-target="#modalGeneral3" title="Pago Crédito" wire:click="cargarDatosNovacion({{ $credit->id }})" style="color: white;">
+                                                <i class="far fa-money-bill-alt"></i> Novación
+                                            </a>
+                                            @endif
 
-                                                <a class="btn btn-xs btn-dark" data-bs-toggle="modal" data-bs-target="#modalGeneral5" title="Liquidar Credito" wire:click="liquidarDeuda({{ $credit->id }})" style="color: white;">
-                                                    <i class="fas fa-unlock-alt"></i> Liquidar Credito
-                                                </a>
+                                            <a class="btn btn-xs btn-dark" data-bs-toggle="modal" data-bs-target="#modalGeneral5" title="Liquidar Credito" wire:click="liquidarDeuda({{ $credit->id }})" style="color: white;">
+                                                <i class="fas fa-unlock-alt"></i> Liquidar Credito
+                                            </a>
 
-                                                @endif
+                                            @endif
 
                                             @endif
                                             @if ($credit->status == 'PENDIENTE')
@@ -586,88 +611,90 @@
                                             </thead>
                                             <tbody>
                                                 @forelse ($this->detallePago as $detalle)
-                                                    <tr wire:key="modal-pagos-letra-{{ $detalle->id }}">
-                                                        <th scope="row" class="ps-2">
-                                                            <span class="d-block">N.º {{ $detalle->numero_cuota }}</span>
-                                                            <time class="small fw-normal text-muted text-nowrap" datetime="{{ $detalle->date_vencimiento }}">
-                                                                {{ $detalle->date_vencimiento }}
-                                                            </time>
-                                                        </th>
-                                                        <td>
-                                                            <div class="fw-bold text-nowrap">$ {{ number_format((float) $detalle->pago_general, 2) }} total</div>
-                                                            <div class="small text-muted text-nowrap">Valor $ {{ number_format((float) $detalle->valor_cuota, 2) }}</div>
-                                                            <div class="small text-muted text-nowrap">Mora $ {{ number_format((float) $detalle->interes_mora, 2) }}</div>
-                                                            @if ($detalle->valor_pagado > 0)
-                                                                <div class="small text-success text-nowrap">Pagado $ {{ number_format((float) $detalle->valor_pagado, 2) }}</div>
+                                                <tr wire:key="modal-pagos-letra-{{ $detalle->id }}">
+                                                    <th scope="row" class="ps-2">
+                                                        <span class="d-block">N.º {{ $detalle->numero_cuota }}</span>
+                                                        <time class="small fw-normal text-muted text-nowrap" datetime="{{ $detalle->date_vencimiento }}">
+                                                            {{ $detalle->date_vencimiento }}
+                                                        </time>
+                                                    </th>
+                                                    <td>
+                                                        <div class="fw-bold text-nowrap">$ {{ number_format((float) $detalle->pago_general, 2) }} total</div>
+                                                        <div class="small text-muted text-nowrap">Valor $ {{ number_format((float) $detalle->valor_cuota, 2) }}</div>
+                                                        <div class="small text-muted text-nowrap">Mora $ {{ number_format((float) $detalle->interes_mora, 2) }}</div>
+                                                        @if ($detalle->valor_pagado > 0)
+                                                        <div class="small text-success text-nowrap">Pagado $ {{ number_format((float) $detalle->valor_pagado, 2) }}</div>
+                                                        @endif
+                                                    </td>
+                                                    <td>
+                                                        @switch($detalle->status)
+                                                        @case('PENDIENTE')
+                                                        <span class="badge bg-warning text-dark">{{ $detalle->status }}</span>
+                                                        @break
+                                                        @case('STAND BY')
+                                                        <span class="badge bg-info">{{ $detalle->status }}</span>
+                                                        @break
+                                                        @case('PAGADA')
+                                                        <span class="badge bg-success">{{ $detalle->status }}</span>
+                                                        @break
+                                                        @default
+                                                        <span class="badge bg-secondary">{{ $detalle->status }}</span>
+                                                        @endswitch
+                                                        @if ($detalle->notificado >= 1)
+                                                        <a class="d-block small mt-1" href="{{ URL::to('credit/pdfNotificaciones/' . $detalle->id . '/' . $this->customerID) }}">
+                                                            Avisos ({{ $detalle->notificado }})
+                                                        </a>
+                                                        @endif
+                                                    </td>
+                                                    <td>
+                                                        <div class="d-flex flex-wrap gap-1 align-items-center">
+                                                            @if ($detalle->status == 'PAGADA')
+                                                            <button type="button" class="btn btn-outline-success btn-sm" wire:click="envioWhatsapp({{ $detalle->id }})"
+                                                                title="Enviar por WhatsApp" aria-label="Enviar por WhatsApp">
+                                                                <i class="fab fa-whatsapp fa-fw" aria-hidden="true"></i>
+                                                            </button>
+                                                            <a class="btn btn-outline-secondary btn-sm" href="{{ URL::to('credit/pdfCuotaVer/' . $detalle->id . '/' . $this->customerID) }}"
+                                                                title="Ver ticket PDF" aria-label="Ver ticket PDF">
+                                                                <i class="fas fa-file-pdf fa-fw" aria-hidden="true"></i>
+                                                            </a>
+                                                            <button type="button" class="btn btn-outline-primary btn-sm" wire:click="imprimirTicket({{ $detalle->id }})"
+                                                                data-bs-toggle="modal" data-bs-target="#modalGeneral7"
+                                                                title="Imprimir ticket" aria-label="Imprimir ticket">
+                                                                <i class="fas fa-print fa-fw" aria-hidden="true"></i>
+                                                            </button>
+                                                            @elseif ($detalle->status == 'PENDIENTE')
+                                                            @if ($detalle->armado)
+                                                            <button type="button" class="btn btn-primary btn-sm"
+                                                                wire:click="consultarDatosLetra({{ $detalle->id }})"
+                                                                wire:loading.attr="disabled" wire:target="consultarDatosLetra"
+                                                                aria-label="Seleccionar cuota {{ $detalle->numero_cuota }} para pagar">
+                                                                Pagar
+                                                            </button>
                                                             @endif
-                                                        </td>
-                                                        <td>
-                                                            @switch($detalle->status)
-                                                                @case('PENDIENTE')
-                                                                    <span class="badge bg-warning text-dark">{{ $detalle->status }}</span>
-                                                                    @break
-                                                                @case('STAND BY')
-                                                                    <span class="badge bg-info">{{ $detalle->status }}</span>
-                                                                    @break
-                                                                @case('PAGADA')
-                                                                    <span class="badge bg-success">{{ $detalle->status }}</span>
-                                                                    @break
-                                                                @default
-                                                                    <span class="badge bg-secondary">{{ $detalle->status }}</span>
-                                                            @endswitch
-                                                            @if ($detalle->notificado >= 1)
-                                                                <a class="d-block small mt-1" href="{{ URL::to('credit/pdfNotificaciones/' . $detalle->id . '/' . $this->customerID) }}">
-                                                                    Avisos ({{ $detalle->notificado }})
-                                                                </a>
+                                                            <button type="button" class="btn btn-outline-secondary btn-sm"
+                                                                wire:click="notificar({{ $detalle->id }}, '{{ $detalle->notificado }}')"
+                                                                title="Notificar" aria-label="Notificar cuota {{ $detalle->numero_cuota }}">
+                                                                <i class="fas fa-bell fa-fw" aria-hidden="true"></i>
+                                                            </button>
                                                             @endif
-                                                        </td>
-                                                        <td>
-                                                            <div class="d-flex flex-wrap gap-1 align-items-center">
-                                                                @if ($detalle->status == 'PAGADA')
-                                                                    <button type="button" class="btn btn-outline-success btn-sm" wire:click="envioWhatsapp({{ $detalle->id }})"
-                                                                        title="Enviar por WhatsApp" aria-label="Enviar por WhatsApp">
-                                                                        <i class="fab fa-whatsapp fa-fw" aria-hidden="true"></i>
-                                                                    </button>
-                                                                    <a class="btn btn-outline-secondary btn-sm" href="{{ URL::to('credit/pdfCuotaVer/' . $detalle->id . '/' . $this->customerID) }}"
-                                                                        title="Ver ticket PDF" aria-label="Ver ticket PDF">
-                                                                        <i class="fas fa-file-pdf fa-fw" aria-hidden="true"></i>
-                                                                    </a>
-                                                                    <button type="button" class="btn btn-outline-primary btn-sm" wire:click="imprimirTicket({{ $detalle->id }})"
-                                                                        data-bs-toggle="modal" data-bs-target="#modalGeneral7"
-                                                                        title="Imprimir ticket" aria-label="Imprimir ticket">
-                                                                        <i class="fas fa-print fa-fw" aria-hidden="true"></i>
-                                                                    </button>
-                                                                @elseif ($detalle->status == 'PENDIENTE')
-                                                                    @if ($detalle->armado)
-                                                                        <button type="button" class="btn btn-primary btn-sm"
-                                                                            wire:click="consultarDatosLetra({{ $detalle->id }})"
-                                                                            wire:loading.attr="disabled" wire:target="consultarDatosLetra"
-                                                                            aria-label="Seleccionar cuota {{ $detalle->numero_cuota }} para pagar">
-                                                                            Pagar
-                                                                        </button>
-                                                                    @endif
-                                                                    <button type="button" class="btn btn-outline-secondary btn-sm"
-                                                                        wire:click="notificar({{ $detalle->id }}, '{{ $detalle->notificado }}')"
-                                                                        title="Notificar" aria-label="Notificar cuota {{ $detalle->numero_cuota }}">
-                                                                        <i class="fas fa-bell fa-fw" aria-hidden="true"></i>
-                                                                    </button>
-                                                                @endif
-                                                            </div>
-                                                        </td>
-                                                    </tr>
+                                                        </div>
+                                                    </td>
+                                                </tr>
                                                 @empty
-                                                    <tr><td colspan="4" class="py-3 text-center text-muted">Sin letras registradas</td></tr>
+                                                <tr>
+                                                    <td colspan="4" class="py-3 text-center text-muted">Sin letras registradas</td>
+                                                </tr>
                                                 @endforelse
                                             </tbody>
                                         </table>
                                     </div>
                                     @if (count($this->detallePago) > 0)
-                                        <div class="d-flex flex-wrap justify-content-between gap-1 px-2 py-2 small text-muted">
-                                            <span>Letras: {{ count($this->detallePago) }}</span>
-                                            @if (count($this->detallePago) > 4)
-                                                <span><i class="fas fa-arrow-down me-1" aria-hidden="true"></i>Desplázate dentro de la tabla para ver más</span>
-                                            @endif
-                                        </div>
+                                    <div class="d-flex flex-wrap justify-content-between gap-1 px-2 py-2 small text-muted">
+                                        <span>Letras: {{ count($this->detallePago) }}</span>
+                                        @if (count($this->detallePago) > 4)
+                                        <span><i class="fas fa-arrow-down me-1" aria-hidden="true"></i>Desplázate dentro de la tabla para ver más</span>
+                                        @endif
+                                    </div>
                                     @endif
                                 </div>
                             </div>
@@ -678,7 +705,7 @@
                                         <h5 class="panel-title">
                                             Detalle de pago
                                             @if ($this->numeroDeLetra)
-                                                · Cuota {{ $this->numeroDeLetra }}
+                                            · Cuota {{ $this->numeroDeLetra }}
                                             @endif
                                         </h5>
                                     </div>
@@ -693,11 +720,11 @@
                                                 <input id="moraModalPagos" type="text" wire:model="interesMora" wire:blur="actualizarValorPagar" class="form-control form-control-sm">
                                             </div>
                                             @if ($company->genera_gastos_cobranza)
-                                                <div class="col-sm-6">
-                                                    <label class="form-label" for="cobranzaModalPagos">Gastos de cobranza</label>
-                                                    <input id="cobranzaModalPagos" type="text" wire:model="gasto_cobranza" wire:blur="actualizarValorPagar"
-                                                        class="form-control form-control-sm" readonly>
-                                                </div>
+                                            <div class="col-sm-6">
+                                                <label class="form-label" for="cobranzaModalPagos">Gastos de cobranza</label>
+                                                <input id="cobranzaModalPagos" type="text" wire:model="gasto_cobranza" wire:blur="actualizarValorPagar"
+                                                    class="form-control form-control-sm" readonly>
+                                            </div>
                                             @endif
                                             <div class="col-sm-6">
                                                 <label class="form-label" for="ahorroModalPagos">Valor de ahorro</label>
@@ -708,7 +735,9 @@
                                                 <input id="valorSugeridoModalPagos" type="text" wire:model="valorPagarLetra" class="form-control form-control-sm fw-bold" disabled>
                                             </div>
                                             @if ($this->descLetra)
-                                                <div class="col-12"><p class="small text-muted mb-0">{!! $this->descLetra !!}</p></div>
+                                            <div class="col-12">
+                                                <p class="small text-muted mb-0">{!! $this->descLetra !!}</p>
+                                            </div>
                                             @endif
                                             <div class="col-12">
                                                 <label class="form-label" for="observacionModalPagos">Observación</label>
@@ -729,7 +758,7 @@
                                                 <select id="formaModalPagos" wire:model="formaPago" class="form-select form-select-sm">
                                                     <option value="">Seleccione</option>
                                                     @foreach ($formasPago as $forma)
-                                                        <option value="{{ $forma->id }}">{{ $forma->nombre }}</option>
+                                                    <option value="{{ $forma->id }}">{{ $forma->nombre }}</option>
                                                     @endforeach
                                                 </select>
                                             </div>
@@ -738,15 +767,15 @@
                                                 <select id="bancoModalPagos" wire:model="banco_pago_id" class="form-select form-select-sm">
                                                     <option value="">Seleccione</option>
                                                     @foreach ($bancos as $banco)
-                                                        <option value="{{ $banco->id }}">{{ $banco->nombre }} {{ $banco->numero_cuenta }}</option>
+                                                    <option value="{{ $banco->id }}">{{ $banco->nombre }} {{ $banco->numero_cuenta }}</option>
                                                     @endforeach
                                                 </select>
                                             </div>
                                             @if ($mostrarComprobante)
-                                                <div class="col-12">
-                                                    <label class="form-label" for="comprobanteModalPagos">Número de comprobante</label>
-                                                    <input id="comprobanteModalPagos" type="text" wire:model="numero_comprobante" class="form-control form-control-sm">
-                                                </div>
+                                            <div class="col-12">
+                                                <label class="form-label" for="comprobanteModalPagos">Número de comprobante</label>
+                                                <input id="comprobanteModalPagos" type="text" wire:model="numero_comprobante" class="form-control form-control-sm">
+                                            </div>
                                             @endif
                                             <div class="col">
                                                 <label class="form-label" for="valor_forma_pago">Valor</label>
@@ -761,54 +790,54 @@
                                         </div>
 
                                         @if ($this->formasPagarCredito)
-                                            <div class="table-responsive mt-3">
-                                                <table class="table table-sm align-middle mb-0">
-                                                    <thead>
-                                                        <tr>
-                                                            <th scope="col">Forma</th>
-                                                            <th scope="col">Comprobante</th>
-                                                            <th scope="col" class="text-end">Valor</th>
-                                                            <th scope="col" class="text-end">Acción</th>
-                                                        </tr>
-                                                    </thead>
-                                                    <tbody>
-                                                        @foreach ($this->formasPagarCredito as $index => $forma)
-                                                            <tr>
-                                                                <td>{{ $forma['formaName'] }}</td>
-                                                                <td>{{ $forma['numero_comprobante'] ?? '' }}</td>
-                                                                <td class="text-end text-nowrap">$ {{ number_format((float) $forma['valor'], 2) }}</td>
-                                                                <td class="text-end">
-                                                                    <button type="button" wire:click="eliminarFormaPagar({{ $index }})"
-                                                                        class="btn btn-sm btn-outline-danger" aria-label="Quitar forma de pago">
-                                                                        <i class="fas fa-trash-alt" aria-hidden="true"></i>
-                                                                    </button>
-                                                                </td>
-                                                            </tr>
-                                                        @endforeach
-                                                    </tbody>
-                                                </table>
-                                            </div>
+                                        <div class="table-responsive mt-3">
+                                            <table class="table table-sm align-middle mb-0">
+                                                <thead>
+                                                    <tr>
+                                                        <th scope="col">Forma</th>
+                                                        <th scope="col">Comprobante</th>
+                                                        <th scope="col" class="text-end">Valor</th>
+                                                        <th scope="col" class="text-end">Acción</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    @foreach ($this->formasPagarCredito as $index => $forma)
+                                                    <tr>
+                                                        <td>{{ $forma['formaName'] }}</td>
+                                                        <td>{{ $forma['numero_comprobante'] ?? '' }}</td>
+                                                        <td class="text-end text-nowrap">$ {{ number_format((float) $forma['valor'], 2) }}</td>
+                                                        <td class="text-end">
+                                                            <button type="button" wire:click="eliminarFormaPagar({{ $index }})"
+                                                                class="btn btn-sm btn-outline-danger" aria-label="Quitar forma de pago">
+                                                                <i class="fas fa-trash-alt" aria-hidden="true"></i>
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                    @endforeach
+                                                </tbody>
+                                            </table>
+                                        </div>
                                         @endif
                                     </div>
                                 </div>
 
                                 @if ($this->verCuentaAhorroPrestamo)
-                                    <div class="alert alert-danger mt-3 mb-0" role="alert">Configura una cuenta de ahorro para continuar con el pago.</div>
+                                <div class="alert alert-danger mt-3 mb-0" role="alert">Configura una cuenta de ahorro para continuar con el pago.</div>
                                 @endif
                                 @if ($errors->any())
-                                    <div class="alert alert-warning mt-3 mb-0" role="alert">
-                                        <ul class="mb-0">
-                                            @foreach ($errors->all() as $error)
-                                                <li>{{ $error }}</li>
-                                            @endforeach
-                                        </ul>
-                                    </div>
+                                <div class="alert alert-warning mt-3 mb-0" role="alert">
+                                    <ul class="mb-0">
+                                        @foreach ($errors->all() as $error)
+                                        <li>{{ $error }}</li>
+                                        @endforeach
+                                    </ul>
+                                </div>
                                 @endif
                                 @if ($mensaje)
-                                    <div class="alert alert-danger mt-3 mb-0" role="alert">{{ $mensaje }}</div>
+                                <div class="alert alert-danger mt-3 mb-0" role="alert">{{ $mensaje }}</div>
                                 @endif
                                 @if (!$this->verBotonlistaPrestamos)
-                                    <div class="alert alert-warning mt-3 mb-0" role="alert">Abre una caja para poder registrar el pago.</div>
+                                <div class="alert alert-warning mt-3 mb-0" role="alert">Abre una caja para poder registrar el pago.</div>
                                 @endif
                             </div>
                         </div>
@@ -1133,13 +1162,13 @@
                     <div wire:loading wire:target="liquidarDeuda" role="status">Calculando liquidación…</div>
                     <div wire:loading.remove wire:target="liquidarDeuda">
                         @if ($errors->any())
-                            <div class="alert alert-warning" role="alert">
-                                <ul class="mb-0">
-                                    @foreach ($errors->all() as $error)
-                                        <li>{{ $error }}</li>
-                                    @endforeach
-                                </ul>
-                            </div>
+                        <div class="alert alert-warning" role="alert">
+                            <ul class="mb-0">
+                                @foreach ($errors->all() as $error)
+                                <li>{{ $error }}</li>
+                                @endforeach
+                            </ul>
+                        </div>
                         @endif
 
                         <div class="panel panel-inverse">
@@ -1160,144 +1189,168 @@
                                         </tr>
                                     </thead>
                                     <tbody>
+                                        @php($fechaActualLiquidar = date('Y-m-d'))
                                         @forelse ($this->detalleLiquidar as $cuota)
-                                            <tr>
-                                                <td>{{ $cuota['numero_cuota'] }}</td>
-                                                <td>{{ $cuota['date_vencimiento'] }}</td>
-                                                <td class="text-end">$ {{ number_format($cuota['capital_amortizado'], 2) }}</td>
-                                                <td class="text-end">$ {{ number_format($cuota['fondo_desgravamen'], 2) }}</td>
+                                        <tr>
+                                            <td>{{ $cuota['numero_cuota'] }}</td>
+                                            <td>{{ $cuota['date_vencimiento'] }}</td>
+                                            <td class="text-end">$ {{ number_format($cuota['capital_amortizado'], 2) }}</td>
+                                            <td class="text-end">$ {{ number_format($cuota['fondo_desgravamen'], 2) }}</td>
+
+                                            @if ($cuota['date_vencimiento'] > $fechaActualLiquidar && $cuota['interes'] == 0)
+                                                <td class="text-end"><span class="badge bg-secondary">No aplica interés</span></td>
+                                            @else
                                                 <td class="text-end">$ {{ number_format($cuota['interes'], 2) }}</td>
-                                                <td class="text-end">$ {{ number_format($cuota['mora'], 2) }}</td>
-                                                <td class="text-end fw-bold">$ {{ number_format($cuota['total'], 2) }}</td>
-                                            </tr>
+                                            @endif
+                                            <td class="text-end">$ {{ number_format($cuota['mora'], 2) }}</td>
+                                            <td class="text-end fw-bold">$ {{ number_format($cuota['total'], 2) }}</td>
+                                        </tr>
                                         @empty
-                                            <tr><td colspan="7" class="text-center text-muted">Sin cuotas pendientes</td></tr>
+                                        <tr>
+                                            <td colspan="7" class="text-center text-muted">Sin cuotas pendientes</td>
+                                        </tr>
                                         @endforelse
                                     </tbody>
                                     @if ($this->detalleLiquidar)
-                                        <tfoot>
-                                            <tr class="table-active fw-bold">
-                                                <th scope="row" colspan="2">Totales</th>
-                                                <td class="text-end">$ {{ number_format($this->capitalLiquidar, 2) }}</td>
-                                                <td class="text-end">$ {{ number_format($this->desgravamenLiquidar, 2) }}</td>
-                                                <td class="text-end">$ {{ number_format($this->interesLiquidar, 2) }}</td>
-                                                <td class="text-end">$ {{ number_format($this->moraLiquidar, 2) }}</td>
-                                                <td class="text-end">$ {{ number_format($this->totalLiquidar, 2) }}</td>
-                                            </tr>
-                                        </tfoot>
+                                    <tfoot>
+                                        <tr class="table-active fw-bold">
+                                            <th scope="row" colspan="2">Totales</th>
+                                            <td class="text-end">$ {{ number_format($this->capitalLiquidar, 2) }}</td>
+                                            <td class="text-end">$ {{ number_format($this->desgravamenLiquidar, 2) }}</td>
+                                            <td class="text-end">$ {{ number_format($this->interesLiquidar, 2) }}</td>
+                                            <td class="text-end">$ {{ number_format($this->moraLiquidar, 2) }}</td>
+                                            <td class="text-end">$ {{ number_format($this->totalLiquidar, 2) }}</td>
+                                        </tr>
+                                    </tfoot>
                                     @endif
                                 </table>
                             </div>
                         </div>
 
                         @if ($this->detalleLiquidar)
-                            <div class="row g-3">
-                                <div class="col-lg-5">
-                                    <div class="panel panel-inverse mb-0">
-                                        <div class="panel-heading">
-                                            <h5 class="panel-title">Resumen de liquidación</h5>
-                                        </div>
-                                        <table class="table table-panel mb-0">
-                                            <tbody>
-                                                <tr><th scope="row">Capital</th><td class="text-end">$ {{ number_format($this->capitalLiquidar, 2) }}</td></tr>
-                                                <tr><th scope="row">Fondo de desgravamen</th><td class="text-end">$ {{ number_format($this->desgravamenLiquidar, 2) }}</td></tr>
-                                                <tr><th scope="row">Interés ordinario</th><td class="text-end">$ {{ number_format($this->interesLiquidar, 2) }}</td></tr>
-                                                <tr><th scope="row">Interés de mora</th><td class="text-end">$ {{ number_format($this->moraLiquidar, 2) }}</td></tr>
-                                            </tbody>
-                                            <tfoot>
-                                                <tr class="table-active fw-bold">
-                                                    <th scope="row">Total a pagar</th>
-                                                    <td class="text-end">$ {{ number_format($this->totalLiquidar, 2) }}</td>
-                                                </tr>
-                                            </tfoot>
-                                        </table>
+                        <div class="row g-3">
+                            <div class="col-lg-5">
+                                <div class="panel panel-inverse mb-0">
+                                    <div class="panel-heading">
+                                        <h5 class="panel-title">Resumen de liquidación</h5>
                                     </div>
+                                    <table class="table table-panel mb-0">
+                                        <tbody>
+                                            <tr>
+                                                <th scope="row">Capital</th>
+                                                <td class="text-end">$ {{ number_format($this->capitalLiquidar, 2) }}</td>
+                                            </tr>
+                                            <tr>
+                                                <th scope="row">Fondo de desgravamen</th>
+                                                <td class="text-end">$ {{ number_format($this->desgravamenLiquidar, 2) }}</td>
+                                            </tr>
+                                            <tr>
+                                                <th scope="row">Interés ordinario</th>
+                                                <td class="text-end">$ {{ number_format($this->interesLiquidar, 2) }}</td>
+                                            </tr>
+                                            <tr>
+                                                <th scope="row">Interés de mora</th>
+                                                <td class="text-end">$ {{ number_format($this->moraLiquidar, 2) }}</td>
+                                            </tr>
+                                        </tbody>
+                                        <tfoot>
+                                            <tr class="table-active fw-bold">
+                                                <th scope="row">Total a pagar</th>
+                                                <td class="text-end">$ {{ number_format($this->totalLiquidar, 2) }}</td>
+                                            </tr>
+                                        </tfoot>
+                                    </table>
                                 </div>
-                                <div class="col-lg-7">
-                                    <div class="panel panel-inverse mb-0">
-                                        <div class="panel-heading">
-                                            <h5 class="panel-title">Formas de pago</h5>
-                                        </div>
-                                        <div class="panel-body">
-                                            <div class="row g-2 align-items-end">
-                                                <div class="col-sm">
-                                                    <label class="form-label" for="formaPagoLiquidar">Forma de pago</label>
-                                                    <select id="formaPagoLiquidar" wire:model="formaPagoLiquidar" class="form-select form-select-sm">
-                                                        <option value="">Seleccione</option>
-                                                        @foreach ($formasPago as $forma)
-                                                            <option value="{{ $forma->id }}">{{ $forma->nombre }}</option>
-                                                        @endforeach
-                                                    </select>
-                                                </div>
-                                                <div class="col-sm">
-                                                    <label class="form-label" for="valor_forma_pago_liquidar">Valor</label>
-                                                    <input id="valor_forma_pago_liquidar" type="number" min="0.01" step="0.01"
-                                                        wire:model.defer="valor_forma_pago_liquidar" class="form-control form-control-sm">
-                                                </div>
-                                                @if ($this->mostrarComprobante && $this->formaPagoLiquidar)
-                                                    <div class="col-12">
-                                                        <label class="form-label" for="bancoLiquidar">Banco</label>
-                                                        <select id="bancoLiquidar" wire:model.defer="banco_pago_id" class="form-select form-select-sm">
-                                                            <option value="">Seleccione</option>
-                                                            @foreach ($bancos as $banco)
-                                                                <option value="{{ $banco->id }}">{{ $banco->nombre }} {{ $banco->numero_cuenta }}</option>
-                                                            @endforeach
-                                                        </select>
-                                                    </div>
-                                                    <div class="col-12">
-                                                        <label class="form-label" for="comprobanteLiquidar">Número de comprobante</label>
-                                                        <input id="comprobanteLiquidar" type="text" wire:model.defer="numero_comprobante" class="form-control form-control-sm">
-                                                    </div>
-                                                @endif
-                                                <div class="col-auto">
-                                                    <button type="button" wire:click="agregarFormaPagoLiquidar" wire:loading.attr="disabled"
-                                                        class="btn btn-sm btn-outline-success">
-                                                        <i class="fas fa-plus me-1" aria-hidden="true"></i>Agregar
-                                                    </button>
-                                                </div>
+                            </div>
+                            <div class="col-lg-7">
+                                <div class="panel panel-inverse mb-0">
+                                    <div class="panel-heading">
+                                        <h5 class="panel-title">Formas de pago</h5>
+                                    </div>
+                                    <div class="panel-body">
+                                        <div class="row g-2 align-items-end">
+                                            <div class="col-sm">
+                                                <label class="form-label" for="formaPagoLiquidar">Forma de pago</label>
+                                                <select id="formaPagoLiquidar" wire:model="formaPagoLiquidar" class="form-select form-select-sm">
+                                                    <option value="">Seleccione</option>
+                                                    @foreach ($formasPago as $forma)
+                                                    <option value="{{ $forma->id }}">{{ $forma->nombre }}</option>
+                                                    @endforeach
+                                                </select>
                                             </div>
-
-                                            @if ($this->formasPagarCreditoLiquidar)
-                                                <div class="table-responsive mt-3">
-                                                    <table class="table table-sm align-middle mb-0">
-                                                        <thead>
-                                                            <tr><th scope="col">Forma</th><th scope="col" class="text-end">Valor</th><th scope="col" class="text-end">Acción</th></tr>
-                                                        </thead>
-                                                        <tbody>
-                                                            @foreach ($this->formasPagarCreditoLiquidar as $forma)
-                                                                <tr>
-                                                                    <td>{{ $forma['formaName'] }}</td>
-                                                                    <td class="text-end">$ {{ number_format($forma['valor'], 2) }}</td>
-                                                                    <td class="text-end">
-                                                                        <button type="button" class="btn btn-sm btn-outline-danger"
-                                                                            wire:click="eliminarFormaPagarLiquidar({{ $forma['formaId'] }}, {{ json_encode($forma['formaName'], JSON_HEX_APOS | JSON_HEX_QUOT) }})"
-                                                                            aria-label="Quitar forma de pago">
-                                                                            <i class="fas fa-trash-alt" aria-hidden="true"></i>
-                                                                        </button>
-                                                                    </td>
-                                                                </tr>
-                                                            @endforeach
-                                                        </tbody>
-                                                    </table>
-                                                </div>
+                                            <div class="col-sm">
+                                                <label class="form-label" for="valor_forma_pago_liquidar">Valor</label>
+                                                <input id="valor_forma_pago_liquidar" type="number" min="0.01" step="0.01"
+                                                    wire:model.defer="valor_forma_pago_liquidar" class="form-control form-control-sm">
+                                            </div>
+                                            @if ($this->mostrarComprobante && $this->formaPagoLiquidar)
+                                            <div class="col-12">
+                                                <label class="form-label" for="bancoLiquidar">Banco</label>
+                                                <select id="bancoLiquidar" wire:model.defer="banco_pago_id" class="form-select form-select-sm">
+                                                    <option value="">Seleccione</option>
+                                                    @foreach ($bancos as $banco)
+                                                    <option value="{{ $banco->id }}">{{ $banco->nombre }} {{ $banco->numero_cuenta }}</option>
+                                                    @endforeach
+                                                </select>
+                                            </div>
+                                            <div class="col-12">
+                                                <label class="form-label" for="comprobanteLiquidar">Número de comprobante</label>
+                                                <input id="comprobanteLiquidar" type="text" wire:model.defer="numero_comprobante" class="form-control form-control-sm">
+                                            </div>
                                             @endif
+                                            <div class="col-auto">
+                                                <button type="button" wire:click="agregarFormaPagoLiquidar" wire:loading.attr="disabled"
+                                                    class="btn btn-sm btn-outline-success">
+                                                    <i class="fas fa-plus me-1" aria-hidden="true"></i>Agregar
+                                                </button>
+                                            </div>
                                         </div>
+
+                                        @if ($this->formasPagarCreditoLiquidar)
+                                        <div class="table-responsive mt-3">
+                                            <table class="table table-sm align-middle mb-0">
+                                                <thead>
+                                                    <tr>
+                                                        <th scope="col">Forma</th>
+                                                        <th scope="col" class="text-end">Valor</th>
+                                                        <th scope="col" class="text-end">Acción</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    @foreach ($this->formasPagarCreditoLiquidar as $forma)
+                                                    <tr>
+                                                        <td>{{ $forma['formaName'] }}</td>
+                                                        <td class="text-end">$ {{ number_format($forma['valor'], 2) }}</td>
+                                                        <td class="text-end">
+                                                            <button type="button" class="btn btn-sm btn-outline-danger"
+                                                                wire:click="eliminarFormaPagarLiquidar({{ $forma['formaId'] }}, {{ json_encode($forma['formaName'], JSON_HEX_APOS | JSON_HEX_QUOT) }})"
+                                                                aria-label="Quitar forma de pago">
+                                                                <i class="fas fa-trash-alt" aria-hidden="true"></i>
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                    @endforeach
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                        @endif
                                     </div>
                                 </div>
                             </div>
-                            @if (!$this->verBotonlistaPrestamos)
-                                <div class="alert alert-warning mt-3 mb-0" role="alert">Abre una caja para poder registrar la liquidación.</div>
-                            @endif
+                        </div>
+                        @if (!$this->verBotonlistaPrestamos)
+                        <div class="alert alert-warning mt-3 mb-0" role="alert">Abre una caja para poder registrar la liquidación.</div>
+                        @endif
                         @endif
                     </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-white" data-bs-dismiss="modal">Cerrar</button>
                     @if ($this->verBotonlistaPrestamos && $this->detalleLiquidar)
-                        <button type="button" class="btn btn-success" wire:click="guardarLiquidacion"
-                            wire:loading.attr="disabled" wire:target="guardarLiquidacion,liquidarDeuda">
-                            <i class="fas fa-save me-1" aria-hidden="true"></i>Guardar liquidación
-                        </button>
+                    <button type="button" class="btn btn-success" wire:click="guardarLiquidacion"
+                        wire:loading.attr="disabled" wire:target="guardarLiquidacion,liquidarDeuda">
+                        <i class="fas fa-save me-1" aria-hidden="true"></i>Guardar liquidación
+                    </button>
                     @endif
                 </div>
             </div>
@@ -1404,7 +1457,7 @@
 
 
 <script>
-    window.addEventListener('liquidacion-guardada', function () {
+    window.addEventListener('liquidacion-guardada', function() {
         const modal = bootstrap.Modal.getInstance(document.getElementById('modalGeneral5'));
         if (modal) modal.hide();
     });
