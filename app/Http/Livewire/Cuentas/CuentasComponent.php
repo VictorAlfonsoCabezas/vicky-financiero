@@ -716,7 +716,9 @@ class CuentasComponent extends Component
         }
 
         //Validar si caja dispone del dinero suficiente para desembolsar
-        if ($this->nota_debito == false && $this->tipo_transaccion == 'EG') {
+        if ($this->nota_debito == false && $this->tipo_transaccion == 'EG'
+            && strtoupper(trim((string) FormasPago::whereKey($this->forma_pago_id)->value('nombre'))) !== 'TRANSFERENCIA'
+        ) {
             $cajaUsuario = Cajas::where('status', 'ABIERTA')
                 ->where('date_inicial', date('Y-m-d'))
                 ->where('user_inicial_id', Auth::user()->id)
