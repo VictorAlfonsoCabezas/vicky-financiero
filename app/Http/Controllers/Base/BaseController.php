@@ -608,8 +608,8 @@ class BaseController extends Controller
         $value = CreditFolderDetail::where('company_id', Auth::user()->company_id)->findOrFail($id);
         $date1 = Carbon::createFromFormat('Y-m-d', $value->date_vencimiento);
         $date2 = Carbon::createFromFormat('Y-m-d', date('Y-m-d'));
-        $diasMora = $date1->diffInDays($date2);
-        if ($value->date_vencimiento < date('Y-m-d')) {
+        $diasMora = max(0, $date1->diffInDays($date2, false) - (int) $company->dias_gracia);
+        if ($diasMora > 0) {
             if ($company->interes_fijo_parametrizado) {
                 $reglaInteres = InteresFijoParametrizado::where('valor_inicio', '<=', $value->valor_cuota)
                     ->where('valor_fin', '>=', $value->valor_cuota)
@@ -713,7 +713,7 @@ class BaseController extends Controller
         $creditoHeader = CreditFolderHeader::where('code', $value->code_folder_header)->first();
         $date1 = Carbon::createFromFormat('Y-m-d', $value->date_vencimiento);
         $date2 = Carbon::createFromFormat('Y-m-d', date('Y-m-d'));
-        $diasMora = $date1->diffInDays($date2);
+        $diasMora = max(0, $date1->diffInDays($date2, false) - (int) $company->dias_gracia);
 
         if ($company->interes_fijo_parametrizado and  $creditoHeader) {
             $reglaInteres = InteresFijoParametrizado::where('valor_inicio', '<=', $value->valor_cuota)
@@ -807,7 +807,7 @@ class BaseController extends Controller
             }
         }
         $data = [
-            'diasInteres' => $diasMora,
+            'diasInteres' => $date1->diffInDays($date2),
             'valorInteres' => number_format(round($porcentaje, 2), 2, '.', ''),
         ];
         return $data;

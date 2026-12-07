@@ -39,6 +39,21 @@ class SolicitudPagosLiquidacionTest extends TestCase
         $this->assertEquals(210, $component->totalLiquidar);
     }
 
+    public function testLiquidationExcludesCompanyGraceDaysFromLateInterest()
+    {
+        Company::findOrFail(10)->forceFill(['porcentaje_mora' => 10, 'dias_gracia' => 5])->save();
+        CreditFolderDetail::findOrFail(1)->update(['date_vencimiento' => date('Y-m-d', strtotime('-35 days'))]);
+        CreditFolderDetail::findOrFail(2)->update(['date_vencimiento' => date('Y-m-d', strtotime('-5 days'))]);
+
+        $component = new \App\Http\Livewire\Creditos\CreditosComponet;
+        $component->id_seleccionado = 1;
+        $component->liquidarDeuda(1);
+
+        $this->assertEquals(10, $component->detalleLiquidar[0]['mora']);
+        $this->assertEquals(0, $component->detalleLiquidar[1]['mora']);
+        $this->assertEquals(210, $component->totalLiquidar);
+    }
+
     public function testApprovalUsesQuotedLateInterestForEachInstallment()
     {
         $payment = $this->payment(212.50, 'TRANSFERENCIA', [
@@ -87,6 +102,9 @@ class SolicitudPagosLiquidacionTest extends TestCase
             $model = new $class;
             Schema::create($model->getTable(), function (Blueprint $t) use ($model) {
                 $t->increments('id');
+                if ($model instanceof Company) {
+                    $t->integer('dias_gracia')->default(0);
+                }
                 foreach (array_unique(array_merge($model->getFillable(), $model instanceof CreditFolderDetail ? ['banco_id', 'numero_comprobante'] : [])) as $field) {
                     if ($field === 'id') continue;
                     if ($field === 'status' && !($model instanceof CreditFolderDetail) && !($model instanceof CreditFolderHeader)) $t->integer($field)->default(1);
