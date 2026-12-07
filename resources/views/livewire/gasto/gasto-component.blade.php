@@ -860,7 +860,8 @@
                             @endforeach
                         </div>
                         @endif
-                        <div class="table-responsive mt-3">
+                        <p class="mt-3 text-muted" wire:loading wire:target="abrirModalAsientos" role="status">Cargando asientos contables…</p>
+                        <div class="table-responsive mt-3" wire:loading.remove wire:target="abrirModalAsientos">
                             <table class="table table-hover align-middle gasto-modal-table" style="border-collapse: collapse;">
                                 <thead>
                                     <tr>
@@ -875,7 +876,7 @@
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    @foreach ($asientosHeader as $a)
+                                    @forelse ($asientosHeader as $a)
                                     <tr class="bg-primary text-white">
                                         <td colspan="7">
                                             <b>
@@ -884,8 +885,10 @@
                                                      $a->customerMovimiento->typeTransaction->name :
                                                       'FACTURA DE PROVEEDORES'
                                                     }} -
-                                                {{ $a->concepto->nombre }}
-                                                <i>({{ $a->concepto->tipoConcepto->nombre }})</i>
+                                                {{ optional($a->concepto)->nombre ?? $a->descripcion }}
+                                                @if (optional($a->concepto)->tipoConcepto)
+                                                    <i>({{ $a->concepto->tipoConcepto->nombre }})</i>
+                                                @endif
                                             </b>
                                         </td>
                                         <td style="border: 1px solid #dee2e6; text-align: center;">
@@ -894,7 +897,7 @@
                                                     class="fa fa-print"></i></a>
                                         </td>
                                     </tr>
-                                    @foreach ($a->detalles as $detalle)
+                                    @forelse ($a->detalles as $detalle)
                                     <tr>
                                         <td style="border: 1px solid #dee2e6;" class="align-middle text-start">
                                             <b>{{ $detalle->asientos_header_id }}</b>
@@ -903,13 +906,13 @@
                                             {{ $detalle->fecha_contable }}
                                         </td>
                                         <td style="border: 1px solid #dee2e6;" class="text-center">
-                                            <b>{{ isset($detalle->sedesCentroCostos->sede->name) ? $detalle->sedesCentroCostos->sede->name : '' }}</b> - {{ isset($detalle->SedesCentroCostos->centroCostos->name) ? $detalle->SedesCentroCostos->centroCostos->name : '' }}
+                                            <b>{{ $detalle->sedesCentroCostos->sede->name ?? '' }}</b> - {{ $detalle->sedesCentroCostos->centroCostos->name ?? '' }}
                                         </td>
                                         <td style="border: 1px solid #dee2e6;" class="text-start">
-                                            <b>{{ $detalle->planCuentas->codigo }}</b>
+                                            <b>{{ optional($detalle->planCuentas)->codigo }}</b>
                                         </td>
                                         <td style="border: 1px solid #dee2e6;" class="text-start">
-                                            {{ $detalle->planCuentas->nombre }}
+                                            {{ optional($detalle->planCuentas)->nombre }}
                                         </td>
                                         @if ($detalle->debe_haber)
                                         <td style="border: 1px solid #dee2e6;" class="align-middle text-center">
@@ -928,9 +931,16 @@
 
                                         </td>
                                     </tr>
-                                    @endforeach
-
-                                    @endforeach
+                                    @empty
+                                    <tr>
+                                        <td colspan="8" class="text-center text-muted">Este asiento no tiene movimientos de cuenta registrados.</td>
+                                    </tr>
+                                    @endforelse
+                                    @empty
+                                    <tr>
+                                        <td colspan="8" class="text-center text-muted">Este gasto no tiene asientos contables registrados.</td>
+                                    </tr>
+                                    @endforelse
                                 </tbody>
                             </table>
                         </div>

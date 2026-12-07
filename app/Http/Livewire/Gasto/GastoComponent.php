@@ -56,7 +56,7 @@ class GastoComponent extends Component
     public $total = 0;
 
     public $tiene_impuestos = null;
-    public $id_asiento_seleccionado = 0;
+    public $gastoAsientosId;
     public $id_aprobar = 0;
     public $descripcion = '';
     public $gastos_categorias_id = 0;
@@ -241,16 +241,9 @@ class GastoComponent extends Component
 
     public function abrirModalAsientos($id)
     {
-        $this->id_seleccionado = $id;
-        $this->limpiarFormulario();
-        /*$query = DB::table('gastos')
-            ->select('asientos_header.id')
-            ->join('customer_movimientos', 'gastos.id', '=', 'customer_movimientos.gastos_id')
-            ->join('asientos_header', 'customer_movimientos.id', '=', 'asientos_header.customer_movimiento_id')
-            ->where('gastos.id', $id)
-            ->first();*/
-
-        // $this->id_asiento_seleccionado = isset($query->id) ? $query->id : 0;
+        $this->gastoAsientosId = Gastos::where('company_id', Auth::user()->company_id)
+            ->whereKey($id)
+            ->value('id');
     }
 
     public function abrirModalFP($id)
@@ -2386,10 +2379,27 @@ class GastoComponent extends Component
         $gastoFormaPagos = GastosFormaPagos::where('gasto_id', $this->id_seleccionado)->get();
         $gastoRetenciones = GastosListaRetencion::where('gasto_id', $this->id_seleccionado)->get();
 
-        $asientosHeader = AsientosHeader::with('detalles')
-            ->where('gasto_id', $this->id_seleccionado)
-            ->orderBy('gasto_id')
-            ->get();
+        $asientosHeader = collect();
+        if ($this->gastoAsientosId) {
+            $companyId = Auth::user()->company_id;
+            $movimientos = CustomerMovimiento::where('company_id', $companyId)
+                ->where('gastos_id', $this->gastoAsientosId)
+                ->select('id');
+
+            $asientosHeader = AsientosHeader::with([
+                'detalles.planCuentas',
+                'detalles.sedesCentroCostos.sede',
+                'detalles.sedesCentroCostos.centroCostos',
+                'concepto.tipoConcepto',
+                'customerMovimiento.typeTransaction',
+            ])->where('company_id', $companyId)
+                ->where(function ($query) use ($movimientos) {
+                    $query->where('gasto_id', $this->gastoAsientosId)
+                        ->orWhereIn('customer_movimiento_id', $movimientos);
+                })
+                ->orderBy('id')
+                ->get();
+        }
 
         return view(
             'livewire.gasto.gasto-component',
