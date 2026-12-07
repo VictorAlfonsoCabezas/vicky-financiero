@@ -630,7 +630,18 @@ class CuentasComponent extends Component
     public function storeAhorroRetiro($vieneAhorroProgramadoONovacion = false)
     {
         $tipoAhorrosValidar = TipoAhorros::find($this->selectedTipoAhorro);
-        $cuentaOperacion = CustomerTipoAhorros::find($this->cuenta_selec);
+        $cuentaOperacion = CustomerTipoAhorros::where('company_id', Auth::user()->company_id)
+            ->where('customer_id', $this->customer_selec)
+            ->findOrFail($this->cuenta_selec);
+        if (!$cuentaOperacion->status) {
+            $this->dispatchBrowserEvent('alertaGrande', [
+                'titulo' => 'Cuenta inactiva',
+                'color' => 'warning',
+                'mensaje' => 'Activa la cuenta para registrar ahorros o retiros.',
+            ]);
+            return;
+        }
+
         $esDepositoCertificado = $this->tipo_transaccion === 'IN'
             && $cuentaOperacion
             && $cuentaOperacion->tipoAhorros

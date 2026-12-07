@@ -4,7 +4,6 @@ namespace App\Http\Livewire\CustomerTipoAhorros;
 
 use App\Models\CustomerTipoAhorros;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -12,24 +11,69 @@ class CustomerTipoAhorrosComponent extends Component
 {
     use WithPagination;
     protected $paginationTheme = 'bootstrap';
-    public $search;
+    public $search = '';
+    public $estado = '';
+
+    public function updatingSearch()
+    {
+        $this->resetPage();
+    }
+
+    public function updatingEstado()
+    {
+        $this->resetPage();
+    }
+
+    public function guardarEstado($id, bool $activo)
+    {
+        $cuenta = CustomerTipoAhorros::where('company_id', $this->companyId())->findOrFail($id);
+        $cuenta->status = $activo;
+        $cuenta->save();
+
+        if ($this->estado !== '') {
+            $this->resetPage();
+        }
+
+        session()->flash('estadoCuenta', $activo ? 'Cuenta activada.' : 'Cuenta desactivada.');
+    }
+
     public function render()
     {
-        $customerTipoAhorros = CustomerTipoAhorros::select(
-            'customer_tipo_ahorros.*',
-            DB::raw("CONCAT(customer.nombres, ' ', customer.apellidos) as full_name"),
-            'customer.numero_documento',
-            'tipo_ahorros.name as tipo_ahorros_name',
-        )
-            ->join('customer', 'customer.id', '=', 'customer_tipo_ahorros.customer_id')
-            ->join('tipo_ahorros', 'tipo_ahorros.id', '=', 'customer_tipo_ahorros.tipo_ahorros_id')
-            ->where('customer_tipo_ahorros.company_id', Auth::user()->company_id)
-            ->where('customer.numero_documento', 'like', '%' . $this->search . '%')
-            ->orwhere('customer.nombres', 'like', '%' . $this->search . '%')
-            ->orwhere('customer.apellidos', 'like', '%' . $this->search . '%')
-            ->orwhere('customer_tipo_ahorros.codigo', 'like', '%' . $this->search . '%')
-            ->orderBy('customer_tipo_ahorros.created_at', 'desc')
+        $companyId = $this->companyId();
+        $cuentas = CustomerTipoAhorros::query()
+            ->where('company_id', $companyId)
+            ->whereHas('customer', function ($query) use ($companyId) {
+                $query->where('company_id', $companyId);
+            })
+            ->with(['customer', 'tipoAhorros']);
+
+        foreach (preg_split('/\s+/u', trim($this->search), -1, PREG_SPLIT_NO_EMPTY) as $termino) {
+            $buscar = '%' . $termino . '%';
+            $cuentas->where(function ($query) use ($buscar) {
+                $query->where('codigo', 'like', $buscar)
+                    ->orWhereHas('customer', function ($cliente) use ($buscar) {
+                        $cliente->where('numero_documento', 'like', $buscar)
+                            ->orWhere('nombres', 'like', $buscar)
+                            ->orWhere('apellidos', 'like', $buscar);
+                    });
+            });
+        }
+
+        if (in_array($this->estado, ['0', '1'], true)) {
+            $cuentas->where('status', (int) $this->estado);
+        }
+
+        $customerTipoAhorros = $cuentas->orderByDesc('id')
             ->paginate(10);
+
         return view('livewire.customer-tipo-ahorros.customer-tipo-ahorros-component', compact('customerTipoAhorros'));
+    }
+
+    private function companyId()
+    {
+        $user = Auth::user();
+        abort_unless($user && $user->admin && $user->company_id, 403);
+
+        return $user->company_id;
     }
 }

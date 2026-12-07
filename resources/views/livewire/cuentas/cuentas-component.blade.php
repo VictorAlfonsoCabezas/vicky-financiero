@@ -4,7 +4,13 @@
             <div class="text-muted small mb-1">SOCIOS / AHORROS</div>
             <h1>Cuentas de ahorro</h1>
             <p>Consulta saldos y administra las operaciones de cada socio.</p>
-        </div><a href="/tipo-ahorros" class="btn btn-outline-primary"><i class="fa fa-sliders-h me-2"></i>Tipos de ahorro</a>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            @if (auth()->user()->admin)
+                <a href="{{ route('customer-tipo-ahorros.index') }}" class="btn btn-primary">Administrar cuentas</a>
+            @endif
+            <a href="/tipo-ahorros" class="btn btn-outline-primary"><i class="fa fa-sliders-h me-2"></i>Tipos de ahorro</a>
+        </div>
     </div>
     <div wire:loading.delay class="savings-loading" role="status">Actualizando datos...</div>
     <div class="row">
