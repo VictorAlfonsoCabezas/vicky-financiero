@@ -21,6 +21,7 @@ class DescargoBovedasHeaderComponent extends Component
     public $valor = 0;
     public $banco_id = '';
     public $operacion_id = '';
+    public $fecha_contable_carga = '';
     public $boveda_id = '';
     public $trans_boveda_id = '';
     public $trans_banco_id = '';
@@ -110,6 +111,9 @@ class DescargoBovedasHeaderComponent extends Component
         $this->limpiarFormulario();
         $this->boveda_id = $boveda->id;
         $this->bovedaNombre = $boveda->nombre;
+        if ($tipo === 'carga') {
+            $this->fecha_contable_carga = date('Y-m-d');
+        }
         $this->dispatchBrowserEvent('bovedas-open', ['tipo' => $tipo]);
     }
 
@@ -119,7 +123,8 @@ class DescargoBovedasHeaderComponent extends Component
             'valor' => 'required|numeric',
             'banco_id' => 'required|numeric',
             'operacion_id' => 'required',
-        ]);
+            'fecha_contable_carga' => 'required|date_format:Y-m-d',
+        ], [], ['fecha_contable_carga' => 'fecha contable']);
 
         DescargoBovedasHeaderController::agregarDescargoBovedasHeader(
             $this->banco_id,
@@ -129,7 +134,8 @@ class DescargoBovedasHeaderComponent extends Component
             null,
             $this->valor,
             'CARGA INICIAL',
-            'FINALIZADO'
+            'FINALIZADO',
+            $this->fecha_contable_carga
         );
         $this->limpiarFormulario();
         $color = 'success';
@@ -185,7 +191,7 @@ class DescargoBovedasHeaderComponent extends Component
     private function limpiarFormulario()
     {
         $this->boveda_id = '';
-        $this->reset(['valor', 'banco_id', 'operacion_id', 'valor_gasto', 'descripcion_gasto']);
+        $this->reset(['valor', 'banco_id', 'operacion_id', 'fecha_contable_carga', 'valor_gasto', 'descripcion_gasto']);
         $this->reset(['trans_boveda_id', 'trans_banco_id', 'trans_observacion', 'trans_valor', 'bovedaNombre']);
         $this->resetErrorBag();
         $this->resetValidation();

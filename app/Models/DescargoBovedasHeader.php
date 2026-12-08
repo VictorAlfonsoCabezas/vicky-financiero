@@ -22,6 +22,7 @@ class DescargoBovedasHeader extends Model
         'valor',
         'observacion',
         'fecha_creacion',
+        'fecha_contable',
         'estado',
         'status',
         'cuenta_origen',
@@ -30,6 +31,11 @@ class DescargoBovedasHeader extends Model
     public function company()
     {
         return $this->belongsTo('App\Models\Company', 'company_id');
+    }
+
+    public function fechaParaAsiento()
+    {
+        return $this->fecha_contable ?: $this->fecha_creacion;
     }
 
     public static function boot()
@@ -79,7 +85,7 @@ class DescargoBovedasHeader extends Model
         }
 
         $company = Company::find($model->company_id);
-        if ($company && $company->puedeContabilizar($model->fecha_creacion)) {
+        if ($company && $company->puedeContabilizar($model->fechaParaAsiento())) {
             AsientosHeader::recalcularAsientosBovedas($model->id);
         }
     }

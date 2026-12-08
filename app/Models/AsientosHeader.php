@@ -1074,7 +1074,7 @@ class AsientosHeader extends Model
         }
 
         $asientosHeader->manual = false;
-        $asientosHeader->fecha_contable = $descargo->fecha_creacion;
+        $asientosHeader->fecha_contable = $descargo->fechaParaAsiento();
         $asientosHeader->fecha_creacion = date('Y-m-d H:i:s');
         $asientosHeader->user_created = Auth::user()->id;
         $asientosHeader->concepto_id = $configHeader->concepto_id;
@@ -1103,7 +1103,7 @@ class AsientosHeader extends Model
             $asientosDetalle->valor = $valor;
             $asientosDetalle->sedes_centro_costos_id = AsientosHeader::buscarSedesCentroCostos(Auth::user()->id);
             $asientosDetalle->debe_haber = $value->debe_haber;
-            $asientosDetalle->fecha_contable = $descargo->fecha_creacion;
+            $asientosDetalle->fecha_contable = $descargo->fechaParaAsiento();
             $asientosDetalle->fecha_creacion = date('Y-m-d H:i:s');
             $asientosDetalle->user_created = Auth::user()->id;
             $asientosDetalle->observacion = 'ASIENTO AUTOMATICO';
@@ -1188,7 +1188,7 @@ class AsientosHeader extends Model
                 $asiento->manual = false;
                 $asiento->fecha_contable = $table === 'customer_movimientos'
                     ? $origen->date_created . ' ' . $origen->hour_created
-                    : ($table === 'gastos' ? ($origen->fecha_emision ?: $origen->fecha_aprobacion) : $origen->fecha_creacion);
+                    : ($table === 'gastos' ? ($origen->fecha_emision ?: $origen->fecha_aprobacion) : $origen->fechaParaAsiento());
                 $asiento->fecha_creacion = date('Y-m-d H:i:s');
                 $asiento->user_created = Auth::user()->id;
                 $asiento->descripcion = 'ASIENTO AUTOMATICO';

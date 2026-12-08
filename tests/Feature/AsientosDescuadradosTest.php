@@ -292,6 +292,35 @@ class AsientosDescuadradosTest extends TestCase
         $this->assertCount(1, request()->attributes->get('asientos_descuadrados'));
     }
 
+    public function testInitialVaultLoadKeepsItsAccountingDateWhenRecalculated()
+    {
+        Company::create(['id' => 10, 'contabilidad' => 1, 'fecha_inicio_contable' => '2026-01-01']);
+        PlanCuentas::where('id', 2)->update(['banco_id' => 1]);
+
+        $component = new \App\Http\Livewire\DescargoBovedasHeader\DescargoBovedasHeaderComponent;
+        $component->banco_id = 1;
+        $component->boveda_id = 1;
+        $component->operacion_id = 1;
+        $component->valor = 100;
+        $component->fecha_contable_carga = '2026-02-15';
+        $component->storeCarga();
+
+        $carga = DescargoBovedasHeader::where('observacion', 'CARGA INICIAL')->firstOrFail();
+        $this->assertSame('2026-02-15', $carga->fecha_contable);
+        $this->assertSame(date('Y-m-d'), substr($carga->fecha_creacion, 0, 10));
+
+        $asientos = AsientosHeader::where('descargo_bovedas_header_id', $carga->id)->get();
+        $this->assertCount(1, $asientos);
+        $asiento = $asientos->first();
+        $this->assertSame('2026-02-15', $asiento->fecha_contable);
+        AsientosHeader::recalcularAsientosBovedas($carga->id);
+        $this->assertSame('2026-02-15', $asiento->fresh()->fecha_contable);
+        $this->assertSame(
+            ['2026-02-15', '2026-02-15'],
+            AsientosDetalle::where('asientos_header_id', $asiento->id)->pluck('fecha_contable')->all()
+        );
+    }
+
     public function testTransactionCommitsWithItsUnbalancedAutomaticEntry()
     {
         Company::create(['id' => 10, 'contabilidad' => 1, 'fecha_inicio_contable' => '2026-01-01']);

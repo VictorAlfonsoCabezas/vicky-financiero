@@ -25,7 +25,8 @@ class DescargoBovedasHeaderController extends Controller
         $bovedaDestino = null,
         $valor,
         $observacion = null,
-        $estado = 'PENDIENTE'
+        $estado = 'PENDIENTE',
+        $fechaContable = null
     ) {
         $descargoBovedasHeader = new DescargoBovedasHeader();
         $descargoBovedasHeader->company_id = Auth::user()->company_id;
@@ -36,6 +37,9 @@ class DescargoBovedasHeaderController extends Controller
         $descargoBovedasHeader->boveda_destino_id = $bovedaDestino;
         $descargoBovedasHeader->valor = $valor;
         $descargoBovedasHeader->fecha_creacion = date('Y-m-d H:i:s');
+        if ($fechaContable !== null) {
+            $descargoBovedasHeader->fecha_contable = $fechaContable;
+        }
         $descargoBovedasHeader->estado = $estado;
         $descargoBovedasHeader->status = true;
         $descargoBovedasHeader->observacion = $observacion;
@@ -61,7 +65,7 @@ class DescargoBovedasHeaderController extends Controller
 
         //Crear asientos
         $company = Company::find(Auth::user()->company_id);
-        if ($company && $company->puedeContabilizar($descargoBovedasHeader->fecha_creacion)) {
+        if ($company && $company->puedeContabilizar($descargoBovedasHeader->fechaParaAsiento())) {
             AsientosHeader::recalcularAsientosBovedas($descargoBovedasHeader->id);
         }
 

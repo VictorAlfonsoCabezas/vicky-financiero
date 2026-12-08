@@ -104,6 +104,12 @@
                         @endif
                         @if ($tipo === 'carga')
                             <div class="mb-3">
+                                <label for="vault-accounting-date" class="form-label">Fecha contable</label>
+                                <input type="date" id="vault-accounting-date"
+                                    class="form-control @error('fecha_contable_carga') is-invalid @enderror"
+                                    wire:model.defer="fecha_contable_carga" required>
+                            </div>
+                            <div class="mb-3">
                                 <label for="vault-operation" class="form-label">Operación</label>
                                 <select id="vault-operation" class="form-select @error('operacion_id') is-invalid @enderror" wire:model.defer="operacion_id" required>
                                     <option value="">Selecciona una operación</option>
