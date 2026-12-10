@@ -3,84 +3,70 @@
 namespace App\Http\Livewire\ReporteCarteraNiveles;
 
 use App\Exports\ReporteCarteraNiveles\ReporteCarteranivelesExport;
-use App\Http\Controllers\Base\BaseController;
-use App\Models\CreditFolderDetail;
-use App\Models\CreditFolderHeader;
-use App\Models\Customer;
 use App\Models\Company;
-use Livewire\Component;
+use App\Support\ReporteCarteraNiveles;
 use Illuminate\Support\Facades\Auth;
-use Carbon\Carbon;
-use Livewire\WithFileUploads;
+use Livewire\Component;
 use Livewire\WithPagination;
 use Maatwebsite\Excel\Facades\Excel;
 
-
 class ReporteCarteraNivelesComponent extends Component
 {
-
     use WithPagination;
-    use WithFileUploads;
+
     protected $paginationTheme = 'bootstrap';
 
-
-    public $fecha_inicio = '';
-    public $fecha_fin = '';
-
-
+    public $fecha_inicio;
+    public $fecha_fin;
+    public $desdeAplicado;
+    public $hastaAplicado;
 
     public function mount()
     {
-        $this->fecha_inicio = date('Y-m-d');
-        $this->fecha_fin = date('Y-m-d');
+        $hoy = today();
+        $this->fecha_inicio = $this->desdeAplicado = $hoy->copy()->startOfMonth()->toDateString();
+        $this->fecha_fin = $this->hastaAplicado = $hoy->toDateString();
+    }
 
+    public function consultar()
+    {
+        $this->validate([
+            'fecha_inicio' => ['required', 'date_format:Y-m-d'],
+            'fecha_fin' => ['required', 'date_format:Y-m-d', 'after_or_equal:fecha_inicio', 'before_or_equal:' . today()->toDateString()],
+        ], [
+            'fecha_inicio.required' => 'Ingresa el inicio del período.',
+            'fecha_fin.required' => 'Ingresa la fecha de corte.',
+            'fecha_inicio.date_format' => 'Ingresa una fecha válida.',
+            'fecha_fin.date_format' => 'Ingresa una fecha válida.',
+            'fecha_fin.after_or_equal' => 'El corte debe ser igual o posterior al inicio.',
+            'fecha_fin.before_or_equal' => 'El corte debe ser hoy o una fecha anterior.',
+        ]);
+
+        $this->desdeAplicado = $this->fecha_inicio;
+        $this->hastaAplicado = $this->fecha_fin;
+        $this->resetPage();
     }
 
     public function export()
     {
-        if ($this->fecha_inicio  != '' and $this->fecha_fin != '') {
+        $empresa = Company::findOrFail(Auth::user()->company_id);
 
-            return Excel::download(new ReporteCarteranivelesExport($this->fecha_inicio, $this->fecha_fin), 'Reporte Cartera fecha de corte del ' . $this->fecha_inicio . ' al ' . $this->fecha_fin . '.xlsx');
-        } else {
-            $color = 'danger';
-            $mensaje = 'Debe seleccionar las fechas para generar el reporte';
-            $data = [
-                'titulo' => '<i class="fa fa-exclamation-circle" aria-hidden="true"></i> Advertencia',
-                'color' => $color,
-                'mensaje' => $mensaje
-            ];
-
-            $this->dispatchBrowserEvent('alerta', $data);
-        }
+        return Excel::download(
+            new ReporteCarteranivelesExport($empresa, $this->desdeAplicado, $this->hastaAplicado),
+            "cartera-{$this->desdeAplicado}-al-{$this->hastaAplicado}.xlsx"
+        );
     }
-
 
     public function render()
     {
-        $company = Company::find(Auth::user()->company_id);
-        $letrasVencidas = CreditFolderDetail::where('date_vencimiento', '>=', $this->fecha_inicio)
-            ->where('date_vencimiento', '<=', $this->fecha_fin)
-            ->where('status', 'PENDIENTE')
-            ->paginate(15);
-           // ->get();
-        foreach ($letrasVencidas as $val) {
-            $interesMora =  BaseController::calculoInteresMoraLetraValorMensualValores($val->id);
-            $val->diasInteres = $interesMora['diasInteres'];
-            $val->valorInteres = $interesMora['valorInteres'];
-            $cabecera = CreditFolderHeader::where('code', $val->code_folder_header)->first();
-            if ($cabecera) {
-                $val->customer_id = $cabecera->customer_id;
-                $val->nombreCliente = $cabecera->customer_name;
-                $val->cedulaCliente = $cabecera->customer_ruc;
-                //$val->celularCliente = $cabecera->customer_phone;
-                $customer = Customer::find($cabecera->customer_id);
-                if($customer){
-                    $val->correoCliente = $customer->correo;
-                    $val->direccionCliente = $customer->direccion;
-                    $val->celularCliente = $customer->telefono;
-                }
-            }
-        }
-        return view('livewire.reporte-cartera-niveles.reporte-cartera-niveles-component', compact('letrasVencidas'));
+        $empresa = Company::findOrFail(Auth::user()->company_id);
+        $reporte = new ReporteCarteraNiveles();
+        $cuotas = $reporte->consulta($empresa, $this->desdeAplicado, $this->hastaAplicado)->paginate(15);
+        $reporte->calcular($cuotas->getCollection(), $empresa, $this->hastaAplicado);
+
+        return view('livewire.reporte-cartera-niveles.reporte-cartera-niveles-component', [
+            'cuotas' => $cuotas,
+            'niveles' => ReporteCarteraNiveles::NIVELES,
+        ]);
     }
 }
