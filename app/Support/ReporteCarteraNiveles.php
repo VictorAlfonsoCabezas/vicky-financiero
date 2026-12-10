@@ -14,6 +14,11 @@ class ReporteCarteraNiveles
 {
     public const NIVELES = [0 => 'Sin mora', 1 => '1–30 días', 2 => '31–60 días', 3 => '61–90 días', 4 => '91 días o más'];
 
+    public function diasGracia(Company $empresa): int
+    {
+        return max(0, (int) $empresa->dias_gracia);
+    }
+
     public function consulta(Company $empresa, string $desde, string $hasta)
     {
         return CreditFolderDetail::query()
@@ -32,6 +37,7 @@ class ReporteCarteraNiveles
         }
 
         $corte = CarbonImmutable::parse($hasta)->startOfDay();
+        $diasGracia = $this->diasGracia($empresa);
         $cabeceras = $cuotas->pluck('header')->filter();
         $socios = Customer::where('company_id', $empresa->id)
             ->whereIn('id', $cabeceras->pluck('customer_id'))->get()->keyBy('id');
@@ -59,7 +65,9 @@ class ReporteCarteraNiveles
             $cuota->celularCliente = $socio->telefono ?? $cabecera->customer_phone ?? null;
 
             $vencimiento = CarbonImmutable::parse($cuota->date_vencimiento)->startOfDay();
-            $cuota->diasInteres = max(0, $vencimiento->diffInDays($corte, false) - max(0, (int) $empresa->dias_gracia));
+            $diasDesdeVencimiento = max(0, $vencimiento->diffInDays($corte, false));
+            $cuota->diasGraciaAplicados = min($diasDesdeVencimiento, $diasGracia);
+            $cuota->diasInteres = $diasDesdeVencimiento - $cuota->diasGraciaAplicados;
             $cuota->nivelMora = min(4, (int) ceil($cuota->diasInteres / 30));
             $cuota->valorInteres = $this->interes($cuota, $empresa, $reglas, $periodo->code ?? null);
             $cuota->totalCartera = round($cuota->valor_cuota + $cuota->valorInteres, 2);

@@ -67,6 +67,7 @@ class ReporteCarteraNivelesComponent extends Component
         return view('livewire.reporte-cartera-niveles.reporte-cartera-niveles-component', [
             'cuotas' => $cuotas,
             'niveles' => ReporteCarteraNiveles::NIVELES,
+            'diasGracia' => $reporte->diasGracia($empresa),
         ]);
     }
 }

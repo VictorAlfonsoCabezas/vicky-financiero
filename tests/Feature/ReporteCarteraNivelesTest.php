@@ -69,6 +69,8 @@ class ReporteCarteraNivelesTest extends TestCase
             $cuotas->pluck('diasInteres')->all()
         );
         $this->assertSame([4, 4, 3, 3, 2, 2, 1, 1, 0, 0], $cuotas->pluck('nivelMora')->all());
+        $this->assertSame(2, $cuotas->firstWhere('code_folder_header', 'D32')->diasGraciaAplicados);
+        $this->assertSame(0, $cuotas->firstWhere('code_folder_header', 'D0')->diasGraciaAplicados);
         $this->assertSame(103.0, $cuotas->firstWhere('code_folder_header', 'D32')->totalCartera);
         $this->assertNull($cuotas->firstWhere('code_folder_header', 'D32')->nombreCliente);
 
@@ -78,6 +80,8 @@ class ReporteCarteraNivelesTest extends TestCase
             ->call('consultar')
             ->assertHasNoErrors()
             ->assertSee('D32')
+            ->assertSee('Días de gracia configurados: 2')
+            ->assertSee('No aplica')
             ->assertDontSee('OTRA-EMPRESA')
             ->assertDontSee('Socio externo')
             ->call('export')
@@ -89,6 +93,24 @@ class ReporteCarteraNivelesTest extends TestCase
             ->set('fecha_fin', today()->addDay()->toDateString())
             ->call('consultar')
             ->assertHasErrors(['fecha_fin' => 'before_or_equal']);
+    }
+
+    public function testMuestraGraciaParcialYEmpresasSinGracia(): void
+    {
+        $this->cuota('2025-05-31', 'CREDITO');
+        $empresa = Company::findOrFail(1);
+        $reporte = new ReporteCarteraNiveles();
+        $cuotas = $reporte->consulta($empresa, '2025-05-31', '2025-06-01')->get();
+        $reporte->calcular($cuotas, $empresa, '2025-06-01');
+
+        $this->assertSame(1, $cuotas->first()->diasGraciaAplicados);
+        $this->assertSame(0, $cuotas->first()->diasInteres);
+
+        $empresa->dias_gracia = 0;
+        $reporte->calcular($cuotas, $empresa, '2025-06-01');
+
+        $this->assertSame(0, $cuotas->first()->diasGraciaAplicados);
+        $this->assertSame(1, $cuotas->first()->diasInteres);
     }
 
     public function testReglaFijaUsaElTramoDespuesDeLaGraciaYLaFrecuenciaDelPrestamo(): void

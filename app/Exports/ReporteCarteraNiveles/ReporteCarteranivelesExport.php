@@ -32,6 +32,7 @@ class ReporteCarteranivelesExport implements FromView
             'hasta' => $this->hasta,
             'cuotas' => $cuotas,
             'niveles' => ReporteCarteraNiveles::NIVELES,
+            'diasGracia' => $reporte->diasGracia($this->empresa),
         ]);
     }
 }

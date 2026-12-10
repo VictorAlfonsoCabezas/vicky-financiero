@@ -44,6 +44,7 @@
                     <span class="fw-bold">Período consultado</span>
                     <time datetime="{{ $desdeAplicado }}">{{ date('d/m/Y', strtotime($desdeAplicado)) }}</time>
                     al <time datetime="{{ $hastaAplicado }}">{{ date('d/m/Y', strtotime($hastaAplicado)) }}</time>
+                    <div class="small">Días de gracia configurados: {{ $diasGracia ?: 'No aplica' }}</div>
                 </div>
                 <button type="button" class="btn btn-sm btn-outline-success" wire:click="export"
                     wire:loading.attr="disabled" @if (!$cuotas->total()) disabled @endif>
@@ -63,6 +64,7 @@
                             <th scope="col">Contacto</th>
                             <th scope="col">Crédito / cuota</th>
                             <th scope="col">Vencimiento</th>
+                            <th scope="col">Gracia aplicada</th>
                             <th scope="col">Nivel de mora</th>
                             <th scope="col" class="text-end">Valor cuota</th>
                             <th scope="col" class="text-end">Interés de mora</th>
@@ -84,6 +86,13 @@
                                 <td class="text-nowrap">{{ $cuota->code_folder_header }} <span class="text-muted">/ {{ $cuota->numero_cuota }}</span></td>
                                 <td class="text-nowrap">{{ date('d/m/Y', strtotime($cuota->date_vencimiento)) }}</td>
                                 <td class="text-nowrap">
+                                    @if ($cuota->diasGraciaAplicados)
+                                        {{ $cuota->diasGraciaAplicados }} {{ $cuota->diasGraciaAplicados === 1 ? 'día' : 'días' }}
+                                    @else
+                                        <span class="text-muted">No aplica</span>
+                                    @endif
+                                </td>
+                                <td class="text-nowrap">
                                     <span class="badge {{ ['bg-secondary', 'bg-primary', 'bg-warning text-dark', 'bg-danger', 'bg-dark'][$cuota->nivelMora] }}">{{ $niveles[$cuota->nivelMora] }}</span>
                                     <div class="small text-muted">{{ $cuota->diasInteres }} {{ $cuota->diasInteres === 1 ? 'día' : 'días' }} de mora</div>
                                 </td>
@@ -93,7 +102,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="8" class="text-center text-muted py-5">No hay cuotas pendientes con vencimiento en el período consultado.</td>
+                                <td colspan="9" class="text-center text-muted py-5">No hay cuotas pendientes con vencimiento en el período consultado.</td>
                             </tr>
                         @endforelse
                     </tbody>
