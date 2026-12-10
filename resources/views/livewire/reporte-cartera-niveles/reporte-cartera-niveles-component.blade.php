@@ -62,6 +62,7 @@
                             <th scope="col" class="text-end">Valor cuota</th>
                             <th scope="col" class="text-end">Interés de mora</th>
                             <th scope="col" class="text-end">Total</th>
+                            <th scope="col">Cobranza</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -92,10 +93,31 @@
                                 <td class="text-end text-nowrap">{{ number_format($cuota->valor_cuota, 2) }}</td>
                                 <td class="text-end text-nowrap">{{ number_format($cuota->valorInteres, 2) }}</td>
                                 <td class="text-end text-nowrap fw-bold">{{ number_format($cuota->totalCartera, 2) }}</td>
+                                <td class="text-nowrap">
+                                    @if ($gestion = $cuota->ultimaGestionCobranza)
+                                        <div class="fw-bold small">{{ $canalesGestion[$gestion->canal] }} · {{ $resultadosGestion[$gestion->resultado] }}</div>
+                                        <div class="text-muted small">
+                                            {{ $gestion->fecha_gestion->format('d/m/Y') }}
+                                            @if ($gestion->fecha_compromiso)
+                                                · Compromiso {{ $gestion->fecha_compromiso->format('d/m/Y') }}
+                                            @elseif ($gestion->fecha_seguimiento)
+                                                · Seguimiento {{ $gestion->fecha_seguimiento->format('d/m/Y') }}
+                                            @endif
+                                        </div>
+                                    @else
+                                        <div class="small text-muted">Sin gestiones</div>
+                                    @endif
+                                    <button type="button" class="btn btn-sm btn-outline-primary mt-1"
+                                        wire:click="abrirBitacora({{ $cuota->id }})" wire:loading.attr="disabled"
+                                        wire:target="abrirBitacora" aria-haspopup="dialog"
+                                        aria-label="Gestiones del crédito {{ $cuota->code_folder_header }}, cuota {{ $cuota->numero_cuota }}">
+                                        <i class="fa fa-clipboard-list me-1" aria-hidden="true"></i> Gestiones
+                                    </button>
+                                </td>
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="9" class="text-center text-muted py-5">No hay cuotas pendientes con vencimiento en el período consultado.</td>
+                                <td colspan="10" class="text-center text-muted py-5">No hay cuotas pendientes con vencimiento en el período consultado.</td>
                             </tr>
                         @endforelse
                     </tbody>
@@ -111,4 +133,5 @@
             @endif
         </div>
     </section>
+    @include('livewire.reporte-cartera-niveles.bitacora')
 </div>

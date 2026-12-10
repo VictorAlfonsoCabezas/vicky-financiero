@@ -59,5 +59,10 @@ class CreditFolderDetail extends Model
     {
         return $this->hasMany(CreditFolderAudit::class, 'credit_folder_detail_id');
     }
+
+    public function ultimaGestionCobranza()
+    {
+        return $this->belongsTo(CarteraGestionCobranza::class, 'ultima_gestion_id');
+    }
     
 }
