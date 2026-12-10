@@ -77,8 +77,9 @@ class ReporteCarteraNivelesTest extends TestCase
         Livewire::test(ReporteCarteraNivelesComponent::class)
             ->set('fecha_inicio', $inicio)
             ->set('fecha_fin', $corte)
-            ->call('consultar')
             ->assertHasNoErrors()
+            ->assertSet('desdeAplicado', $inicio)
+            ->assertSet('hastaAplicado', $corte)
             ->assertSee('D32')
             ->assertSee('Días de gracia configurados: 2')
             ->assertSee('No aplica')
@@ -87,12 +88,16 @@ class ReporteCarteraNivelesTest extends TestCase
             ->call('export')
             ->assertFileDownloaded("cartera-$inicio-al-$corte.xlsx")
             ->set('fecha_fin', '2020-01-01')
-            ->call('consultar')
             ->assertHasErrors(['fecha_fin' => 'after_or_equal'])
             ->assertSet('hastaAplicado', $corte)
             ->set('fecha_fin', today()->addDay()->toDateString())
-            ->call('consultar')
-            ->assertHasErrors(['fecha_fin' => 'before_or_equal']);
+            ->assertHasErrors(['fecha_fin' => 'before_or_equal'])
+            ->set('fecha_fin', $corte)
+            ->assertHasNoErrors()
+            ->set('fecha_inicio', $corte)
+            ->assertHasNoErrors()
+            ->assertSet('desdeAplicado', $corte)
+            ->assertDontSee('D32');
     }
 
     public function testMuestraGraciaParcialYEmpresasSinGracia(): void

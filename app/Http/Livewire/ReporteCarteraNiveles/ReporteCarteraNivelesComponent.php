@@ -28,7 +28,14 @@ class ReporteCarteraNivelesComponent extends Component
         $this->fecha_fin = $this->hastaAplicado = $hoy->toDateString();
     }
 
-    public function consultar()
+    public function updated($campo)
+    {
+        if (in_array($campo, ['fecha_inicio', 'fecha_fin'], true)) {
+            $this->aplicarPeriodo();
+        }
+    }
+
+    private function aplicarPeriodo()
     {
         $this->validate([
             'fecha_inicio' => ['required', 'date_format:Y-m-d'],

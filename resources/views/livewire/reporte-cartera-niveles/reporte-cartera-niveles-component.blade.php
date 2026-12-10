@@ -7,27 +7,20 @@
             <h2 id="cartera-filtros" class="panel-title"><i class="fa fa-filter me-2" aria-hidden="true"></i>Período del reporte</h2>
         </div>
         <div class="panel-body">
-            <form wire:submit.prevent="consultar">
-                <div class="row g-3 align-items-start">
-                    <div class="col-12 col-sm-6 col-lg-3">
-                        <label class="form-label" for="cartera-desde">Vencimiento desde</label>
-                        <input id="cartera-desde" type="date" required max="{{ today()->toDateString() }}"
-                            class="form-control @error('fecha_inicio') is-invalid @enderror" wire:model.defer="fecha_inicio">
-                        @error('fecha_inicio') <div class="invalid-feedback">{{ $message }}</div> @enderror
-                    </div>
-                    <div class="col-12 col-sm-6 col-lg-3">
-                        <label class="form-label" for="cartera-hasta">Hasta · Fecha de corte</label>
-                        <input id="cartera-hasta" type="date" required max="{{ today()->toDateString() }}"
-                            class="form-control @error('fecha_fin') is-invalid @enderror" wire:model.defer="fecha_fin">
-                        @error('fecha_fin') <div class="invalid-feedback">{{ $message }}</div> @enderror
-                    </div>
-                    <div class="col-12 col-lg-auto align-self-lg-end">
-                        <button type="submit" class="btn btn-primary" wire:loading.attr="disabled">
-                            <i class="fa fa-search me-1" aria-hidden="true"></i> Consultar
-                        </button>
-                    </div>
+            <div class="row g-3">
+                <div class="col-12 col-sm-6 col-lg-3">
+                    <label class="form-label" for="cartera-desde">Vencimiento desde</label>
+                    <input id="cartera-desde" type="date" required max="{{ today()->toDateString() }}"
+                        class="form-control @error('fecha_inicio') is-invalid @enderror" wire:model.lazy="fecha_inicio">
+                    @error('fecha_inicio') <div class="invalid-feedback">{{ $message }}</div> @enderror
                 </div>
-            </form>
+                <div class="col-12 col-sm-6 col-lg-3">
+                    <label class="form-label" for="cartera-hasta">Hasta · Fecha de corte</label>
+                    <input id="cartera-hasta" type="date" required max="{{ today()->toDateString() }}"
+                        class="form-control @error('fecha_fin') is-invalid @enderror" wire:model.lazy="fecha_fin">
+                    @error('fecha_fin') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                </div>
+            </div>
         </div>
     </section>
 
@@ -53,7 +46,7 @@
                     <span wire:loading wire:target="export">Generando Excel…</span>
                 </button>
             </div>
-            <div wire:loading wire:target="consultar,page" class="px-3 py-2 text-muted" role="status">
+            <div wire:loading wire:target="fecha_inicio,fecha_fin,page" class="px-3 py-2 text-muted" role="status">
                 <i class="fa fa-spinner fa-spin me-1" aria-hidden="true"></i> Actualizando…
             </div>
             <div class="table-responsive" tabindex="0" aria-labelledby="cartera-resultado" role="region">
