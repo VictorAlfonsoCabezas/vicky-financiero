@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Http\Livewire\CustomerMovimientoAprobacion\CustomerMovimientoAprobacionComponent;
 use App\Models\{Bancos, Bovedas, CartolaDetail, CartolaHeader, Company, Customer, CustomerHistorial, CustomerMovimiento, CustomerMovimientoSolicitud, CustomerTipoAhorros, DescargoBovedasHeader, FormasPago, OperacionesDescargoBovedas, TipoAhorros, TipoAhorrosDetalle, TypeTransaction, WhaEnvios};
 use App\User;
+use App\Models\{AsientosDetalle, AsientosHeader, Conceptos, ConfigPlanDetalle, ConfigPlanHeader, PlanCuentas, TransaccionesCuentas};
 
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Schema\Blueprint;
@@ -21,13 +22,18 @@ class CustomerMovimientoAprobacionTest extends TestCase
         config(['database.default' => 'approval_test', 'database.connections.approval_test' => [
             'driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '',
         ]]);
-        foreach ([Bancos::class, Bovedas::class, CartolaDetail::class, CartolaHeader::class, Company::class,
+        foreach ([AsientosDetalle::class, AsientosHeader::class, Conceptos::class, ConfigPlanDetalle::class,
+            ConfigPlanHeader::class, PlanCuentas::class, TransaccionesCuentas::class, User::class,
+            Bancos::class, Bovedas::class, CartolaDetail::class, CartolaHeader::class, Company::class,
             Customer::class, CustomerHistorial::class, CustomerMovimiento::class, CustomerMovimientoSolicitud::class,
             CustomerTipoAhorros::class, DescargoBovedasHeader::class, FormasPago::class, OperacionesDescargoBovedas::class,
             TipoAhorros::class, TipoAhorrosDetalle::class, TypeTransaction::class, WhaEnvios::class] as $class) {
             $model = new $class;
             Schema::create($model->getTable(), function (Blueprint $t) use ($model) {
                 $t->increments('id');
+                if ($model instanceof TipoAhorros) $t->boolean('cuenta_transaccional')->default(false);
+                if ($model instanceof CustomerMovimiento) $t->integer('config_plan_regla_id')->nullable();
+                if ($model instanceof CustomerMovimientoSolicitud) $t->text('reglas_aprobacion')->nullable();
                 foreach (array_unique($model->getFillable()) as $field) {
                     if ($field === 'id') continue;
                     if ($field === 'status' && !($model instanceof CartolaHeader)) $t->boolean($field)->default(true);
@@ -60,6 +66,96 @@ class CustomerMovimientoAprobacionTest extends TestCase
     private function approve($component, $id)
     {
         $component->aceptar($id);
+    }
+
+    private function prepararReglas()
+    {
+        DB::table('company')->update(['contabilidad' => 1, 'fecha_inicio_contable' => '2020-01-01']);
+        DB::table('tipo_ahorros')->update(['cuenta_transaccional' => 1]);
+        TypeTransaction::create(['id' => 4, 'company_id' => 10, 'name_corto' => 'DCT', 'name' => 'Débito', 'action' => 'R', 'afecta' => 'C']);
+        foreach ([1 => 'DIARIO', 2 => 'EGRESO'] as $id => $nombre) {
+            Conceptos::create(['id' => $id, 'company_id' => 10, 'nombre' => $nombre]);
+            PlanCuentas::create(['id' => $id, 'company_id' => 10, 'codigo' => "2.1.$id"]);
+        }
+        foreach ([1, 39, 40, 41] as $id) {
+            ConfigPlanHeader::create(['id' => $id, 'company_id' => 10, 'concepto_id' => 1, 'type_transaction_id' => $id === 1 ? 1 : 9]);
+            foreach ([1 => 1, 2 => 0] as $plan => $lado) {
+                ConfigPlanDetalle::create(['company_id' => 10, 'config_plan_header_id' => $id,
+                    'plan_cuentas_id' => $plan, 'debe_haber' => $lado, 'campo_foraneo' => 'valor_movimiento']);
+            }
+            if ($id === 1) continue;
+            TransaccionesCuentas::create(['id' => $id, 'tipo_ahorro_id' => 1, 'config_plan_header_id' => $id,
+                'concepto' => "Regla $id", 'valor_recaudacion' => 1, 'porcentaje_recaudacion' => $id === 40 ? 1 : 0,
+                'valor_multa' => $id === 41 ? 2 : 0, 'dia_mes' => 15]);
+        }
+    }
+
+    private function confirmarReglas($solicitud, $decisiones)
+    {
+        $firma = null;
+        return \Livewire\Livewire::test(CustomerMovimientoAprobacionComponent::class)
+            ->call('prepararAprobacion', $solicitud->id)
+            ->assertDispatchedBrowserEvent('confirmar-deposito', function ($evento, $datos) use (&$firma) {
+                $firma = $datos['firma'];
+                return count($datos['reglas']) === 3 && $datos['reglas'][2]['multa'];
+            })->call('aceptar', $solicitud->id, $decisiones, $firma);
+    }
+
+    public function testReglasPorDepositoConMultaAutorizadaYOmitida()
+    {
+        $this->prepararReglas();
+        $primera = $this->requestRow();
+        $this->confirmarReglas($primera, [41 => true])->assertHasNoErrors();
+        $this->assertEquals([100, 1, 1, 2], CustomerMovimiento::orderBy('id')->pluck('valor_movimiento')->all());
+        $this->assertEquals([1, 39, 40, 41], AsientosHeader::whereNotNull('customer_movimiento_id')->orderBy('id')->pluck('config_plan_header_id')->all());
+        $this->assertEquals(96, CartolaDetail::orderByDesc('id')->value('saldo_transaction'));
+        $retiro = CustomerMovimiento::where('config_plan_regla_id', 40)->firstOrFail();
+        AsientosHeader::recalcularAsientos($retiro->id);
+        $this->assertEquals(40, AsientosHeader::where('customer_movimiento_id', $retiro->id)->value('config_plan_header_id'));
+        $segunda = $this->requestRow(['valor' => 50]);
+        $this->confirmarReglas($segunda, [41 => false])->assertHasNoErrors();
+        $this->assertFalse(json_decode($segunda->fresh()->reglas_aprobacion, true)['reglas'][2]['cobrar']);
+        $this->assertEquals(144.5, CartolaDetail::orderByDesc('id')->value('saldo_transaction'));
+        $this->assertEquals(7, AsientosHeader::whereNotNull('customer_movimiento_id')->count());
+        $this->assertEquals(14, AsientosDetalle::count());
+        $this->assertEquals(7, CustomerHistorial::count());
+    }
+
+    public function testNoHayCobrosParcialesSinDecisionSaldoOAsiento()
+    {
+        $this->prepararReglas();
+        $solicitud = $this->requestRow();
+        $this->confirmarReglas($solicitud, [])->assertHasErrors('solicitud');
+        TransaccionesCuentas::where('id', 41)->update(['valor_multa' => 101]);
+        $this->confirmarReglas($solicitud, [41 => true])->assertHasErrors('solicitud');
+        TransaccionesCuentas::where('id', 40)->update(['config_plan_header_id' => null]);
+        $this->confirmarReglas($solicitud, [41 => false])->assertHasErrors('solicitud');
+        $this->assertEquals('PENDIENTE', $solicitud->fresh()->estado);
+        $this->assertEquals(0, CustomerMovimiento::count());
+        $this->assertEquals(0, AsientosHeader::count());
+        $this->assertEquals(0, CartolaDetail::count());
+    }
+
+    public function testDepositoDivididoCobraUnaVezYExigeConfirmarCambios()
+    {
+        $this->prepararReglas();
+        foreach (['E' => 40, 'C' => 60] as $afecta => $valor) {
+            TipoAhorrosDetalle::create(['company_id' => 10, 'tipo_ahorros_id' => 1, 'afecta' => $afecta, 'valor' => $valor]);
+        }
+        $solicitud = $this->requestRow();
+        $firma = null;
+        $componente = \Livewire\Livewire::test(CustomerMovimientoAprobacionComponent::class)
+            ->call('prepararAprobacion', $solicitud->id)
+            ->assertDispatchedBrowserEvent('confirmar-deposito', function ($evento, $datos) use (&$firma) {
+                $firma = $datos['firma'];
+                return true;
+            });
+        TransaccionesCuentas::where('id', 41)->update(['valor_multa' => 3]);
+        $componente->call('aceptar', $solicitud->id, [41 => true], $firma)->assertHasErrors('solicitud');
+        $this->assertEquals(0, CustomerMovimiento::count());
+        $this->confirmarReglas($solicitud, [41 => true])->assertHasNoErrors();
+        $this->assertEquals([40, 60, 1, 1, 3], CustomerMovimiento::orderBy('id')->pluck('valor_movimiento')->all());
+        $this->assertCount(2, json_decode($solicitud->fresh()->reglas_aprobacion, true)['depositos']);
     }
 
     public function testApprovalCreatesConsistentRecordsAndCannotBeRepeated()

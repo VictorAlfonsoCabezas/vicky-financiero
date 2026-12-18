@@ -28,32 +28,52 @@
 @endsection
 @section('scripts')
     <script>
-        document.addEventListener('click', function (event) {
-            const button = event.target.closest('[data-confirmar-aprobacion]');
-            if (!button || button.disabled || !button.closest('.approval-module')) return;
-
-            const component = Livewire.find(button.closest('[wire\\:id]')?.getAttribute('wire:id'));
+        window.addEventListener('confirmar-deposito', async ({detail: datos}) => {
+            const component = Livewire.find(datos.componente);
             if (!component || Swal.isVisible()) return;
 
-            Swal.fire({
+            const decisiones = {};
+            const resumen = document.createElement('div');
+            const agregar = texto => {
+                const fila = document.createElement('p');
+                fila.textContent = texto;
+                resumen.appendChild(fila);
+            };
+            agregar(datos.cliente + ' · Depósito de $' + datos.valor);
+            for (const regla of datos.reglas) {
+                if (regla.multa) {
+                    const respuesta = await Swal.fire({
+                        title: '¿Cobrar esta multa?',
+                        text: datos.cliente + ' · ' + regla.concepto + ' · $' + regla.valor +
+                            '. Si eliges no cobrar, se omitirá solo esta regla.',
+                        icon: 'warning',
+                        showCancelButton: true,
+                        confirmButtonText: 'Sí, cobrar multa',
+                        cancelButtonText: 'No cobrar multa',
+                        focusCancel: true,
+                        allowOutsideClick: false
+                    });
+                    const autorizada = respuesta.isConfirmed === true || respuesta.value === true;
+                    if (!autorizada && respuesta.dismiss !== Swal.DismissReason.cancel) return;
+                    decisiones[regla.id] = autorizada;
+                }
+                agregar(regla.concepto + ' · ' + (decisiones[regla.id] === false
+                    ? 'Sin cobro' : 'Retiro de $' + regla.valor));
+            }
+            await Swal.fire({
                 title: '¿Aprobar esta solicitud?',
-                text: 'Cliente: ' + button.dataset.cliente + '. Importe: $ ' + button.dataset.valor + '. Se registrará el movimiento al confirmar.',
+                html: resumen,
                 icon: 'question',
                 showCancelButton: true,
                 confirmButtonText: 'Sí, aprobar',
                 cancelButtonText: 'Cancelar',
-                buttonsStyling: false,
-                customClass: {
-                    confirmButton: 'btn btn-success me-2',
-                    cancelButton: 'btn btn-white'
-                },
                 focusCancel: true,
                 showLoaderOnConfirm: true,
                 allowOutsideClick: () => !Swal.isLoading(),
                 allowEscapeKey: () => !Swal.isLoading(),
                 preConfirm: async () => {
                     try {
-                        await component.call('aceptar', Number(button.dataset.confirmarAprobacion));
+                        await component.call('aceptar', datos.id, decisiones, datos.firma);
                     } catch (error) {
                         Swal.showValidationMessage('No se pudo completar la aprobación. Revisa la solicitud antes de intentarlo nuevamente.');
                         return false;

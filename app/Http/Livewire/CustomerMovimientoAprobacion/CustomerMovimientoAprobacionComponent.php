@@ -5,6 +5,9 @@ namespace App\Http\Livewire\CustomerMovimientoAprobacion;
 use App\Http\Controllers\Base\BaseController;
 use App\Http\Controllers\Customer\CustomerHistorialController;
 use App\Models\Bancos;
+use App\Models\AsientosHeader;
+use App\Models\TipoAhorros;
+use App\Models\TransaccionesCuentas;
 use App\Models\Bovedas;
 use App\Models\Customer;
 use App\Models\CustomerHistorial;
@@ -103,16 +106,84 @@ class CustomerMovimientoAprobacionComponent extends Component
         $this->resetValidation();
     }
 
-    public function aceptar($id)
+    private function reglasDeposito($solicitud, $cuenta, $lock = false)
     {
-        DB::transaction(function () use ($id) {
-            $solicitud = $this->solicitudEmpresa($id, true);
-            $this->validarPendiente($solicitud);
-            $this->procesarAprobacion($solicitud);
-        });
+        $empresa = $solicitud->company_id;
+        $tipo = TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
+        if (!$tipo->cuenta_transaccional) return [];
+        if ($solicitud->type_transaction_id && !TypeTransaction::where('company_id', $empresa)
+            ->where('action', 'S')->find($solicitud->type_transaction_id)) return [];
+
+        $query = TransaccionesCuentas::where('tipo_ahorro_id', $tipo->id)->orderBy('id');
+        if ($lock) $query->lockForUpdate();
+        $reglas = [];
+        foreach ($query->get() as $regla) {
+            $multa = $regla->valor_multa > 0;
+            $valor = $multa ? $regla->valor_multa : $regla->valor_recaudacion;
+            $porcentaje = $multa ? $regla->porcentaje_multa : $regla->porcentaje_recaudacion;
+            // Para porcentajes, la división por 100 se cancela al convertir a centavos.
+            $centavos = (int) round($porcentaje ? $solicitud->valor * $valor : $valor * 100);
+            if ($centavos <= 0) continue;
+            $reglas[] = [
+                'id' => $regla->id, 'concepto' => $regla->concepto, 'multa' => $multa,
+                'valor' => number_format($centavos / 100, 2, '.', ''),
+                'configuracion' => $regla->config_plan_header_id, 'banco' => $regla->banco_id,
+            ];
+        }
+        return $reglas;
     }
 
-    private function procesarAprobacion($solicitud)
+    private function firmaReglas($solicitud, $reglas)
+    {
+        return hash_hmac('sha256', json_encode([Auth::id(), $solicitud->id, $solicitud->customer_tipo_ahorro_id,
+            $solicitud->valor, $reglas]), config('app.key'));
+    }
+
+    public function prepararAprobacion($id)
+    {
+        $this->resetErrorBag();
+        $solicitud = $this->solicitudEmpresa($id);
+        $this->validarPendiente($solicitud);
+        $cuenta = CustomerTipoAhorros::where('company_id', $solicitud->company_id)
+            ->where('customer_id', $solicitud->customer_id)->findOrFail($solicitud->customer_tipo_ahorro_id);
+        $reglas = $this->reglasDeposito($solicitud, $cuenta);
+        $cliente = Customer::where('company_id', $solicitud->company_id)->findOrFail($solicitud->customer_id);
+        $this->dispatchBrowserEvent('confirmar-deposito', [
+            'id' => $solicitud->id, 'componente' => $this->id,
+            'cliente' => $cliente->nombres . ' ' . $cliente->apellidos,
+            'valor' => number_format($solicitud->valor, 2), 'reglas' => $reglas,
+            'firma' => $this->firmaReglas($solicitud, $reglas),
+        ]);
+    }
+
+    public function aceptar($id, $decisiones = [], $firma = null)
+    {
+        $this->resetErrorBag();
+        $advertencias = request()->attributes->get('asientos_descuadrados', []);
+        try {
+            DB::transaction(function () use ($id, $decisiones, $firma) {
+                $solicitud = $this->solicitudEmpresa($id, true);
+                $this->validarPendiente($solicitud);
+                $cuenta = CustomerTipoAhorros::where('company_id', $solicitud->company_id)
+                    ->where('customer_id', $solicitud->customer_id)->lockForUpdate()->findOrFail($solicitud->customer_tipo_ahorro_id);
+                $reglas = $this->reglasDeposito($solicitud, $cuenta, true);
+                if (($firma !== null || $reglas) && $firma !== $this->firmaReglas($solicitud, $reglas)) {
+                    throw ValidationException::withMessages(['solicitud' => 'Confirma nuevamente el depósito y sus reglas vigentes.']);
+                }
+                foreach ($reglas as $regla) {
+                    if ($regla['multa'] && !is_bool($decisiones[$regla['id']] ?? null)) {
+                        throw ValidationException::withMessages(['solicitud' => 'Falta confirmar si se cobra la multa de ' . $regla['concepto']]);
+                    }
+                }
+                $this->procesarAprobacion($solicitud, $cuenta, $reglas, $decisiones);
+            });
+        } catch (\Throwable $error) {
+            request()->attributes->set('asientos_descuadrados', $advertencias);
+            throw $error;
+        }
+    }
+
+    private function procesarAprobacion($solicitud, $cuenta, $reglas, $decisiones)
     {
         $id = $solicitud->id;
         $bovedaPrincipal = Bovedas::where('company_id', Auth::user()->company_id)
@@ -153,7 +224,6 @@ class CustomerMovimientoAprobacionComponent extends Component
 
         // Dividir Pagos
         $dividirPagos = false;
-        $cuenta = CustomerTipoAhorros::where('company_id', Auth::user()->company_id)->where('customer_id', $solicitud->customer_id)->lockForUpdate()->findOrFail($solicitud->customer_tipo_ahorro_id);
         $cliente = Customer::where('company_id', Auth::user()->company_id)->findOrFail($solicitud->customer_id);
         $sumaValores = TipoAhorrosDetalle::where('company_id', Auth::user()->company_id)->where('tipo_ahorros_id', $cuenta->tipo_ahorros_id)->sum('valor');
         if (($this->saldoEnCuenta($cliente->id, $cuenta->id)) == 0 && $sumaValores != 0) {
@@ -175,6 +245,7 @@ class CustomerMovimientoAprobacionComponent extends Component
             }
         }
 
+        $depositos = [];
         if (!$dividirPagos) {
             $tabla = 'customer_movimientos';
             $code = BaseController::generarCodigo($tabla, 9);
@@ -208,6 +279,7 @@ class CustomerMovimientoAprobacionComponent extends Component
                 "hour_created" => date("H:i:s"),
             ];
             $movimientos = CustomerMovimiento::create($data);
+            $depositos[] = $movimientos->id;
             $dataBov = [
                 "company_id" => Auth::user()->company_id,
                 "bancos_id" => (int) $solicitud->forma_pago_id !== 1 ? $solicitud->banco_id : null,
@@ -243,19 +315,7 @@ class CustomerMovimientoAprobacionComponent extends Component
             $whatsapp->fecha_creacion = date('Y-m-d H:i:s');
             $whatsapp->fecha_envio = date('Y-m-d H:i:s');
             $whatsapp->save();
-            //Aprobar transaction
-            $solicitud->estado = "APROBADO";
-            $solicitud->save();
-            $color = 'success';
-            $mensaje = 'Transaccion aprobada con Éxito';
-            $data = [
-                'titulo' => 'Notificación',
-                'color' => $color,
-                'mensaje' => $mensaje
-            ];
-            $this->dispatchBrowserEvent('alerta', $data);
         } else {
-            $cuenta = CustomerTipoAhorros::where('company_id', Auth::user()->company_id)->where('customer_id', $solicitud->customer_id)->lockForUpdate()->findOrFail($solicitud->customer_tipo_ahorro_id);
             $detalle = TipoAhorrosDetalle::where('company_id', Auth::user()->company_id)->where('tipo_ahorros_id', $cuenta->tipo_ahorros_id)->get();
             $customer = Customer::where('company_id', Auth::user()->company_id)->findOrFail($solicitud->customer_id);
             foreach ($detalle as $key => $value) {
@@ -300,6 +360,7 @@ class CustomerMovimientoAprobacionComponent extends Component
                     "hour_created" => date("H:i:s"),
                 ];
                 $movimientos = CustomerMovimiento::create($data);
+                $depositos[] = $movimientos->id;
                 $dataBov = [
                     "company_id" => Auth::user()->company_id,
                     "bancos_id" => (int) $solicitud->forma_pago_id !== 1 ? $solicitud->banco_id : null,
@@ -336,18 +397,73 @@ class CustomerMovimientoAprobacionComponent extends Component
                 $whatsapp->fecha_envio = date('Y-m-d H:i:s');
                 $whatsapp->save();
             }
-            //Aprobar transaction
-            $solicitud->estado = "APROBADO";
-            $solicitud->save();
-            $color = 'success';
-            $mensaje = 'Transaccion aprobada con Éxito';
-            $data = [
-                'titulo' => 'Notificación',
-                'color' => $color,
-                'mensaje' => $mensaje
-            ];
-            $this->dispatchBrowserEvent('alerta', $data);
         }
+        if ($reglas) {
+            $this->aplicarReglas($solicitud, $cuenta, $customer, $depositos, $reglas, $decisiones);
+        }
+        $solicitud->estado = 'APROBADO';
+        $solicitud->save();
+        $this->dispatchBrowserEvent('alerta', [
+            'titulo' => 'Notificación', 'color' => 'success', 'mensaje' => 'Transacción aprobada con éxito',
+        ]);
+    }
+
+    private function aplicarReglas($solicitud, $cuenta, $cliente, $depositos, $reglas, $decisiones)
+    {
+        $saldo = (int) round($this->saldoEnCuenta($cliente->id, $cuenta->id) * 100);
+        $empresa = $solicitud->company_id;
+        $debito = TypeTransaction::where('company_id', $empresa)->where('name_corto', 'DCT')
+            ->where('action', 'R')->where('status', true)->first();
+        foreach ($reglas as $indice => $regla) {
+            $cobrar = !$regla['multa'] || $decisiones[$regla['id']];
+            $reglas[$indice]['cobrar'] = $cobrar;
+            if (!$cobrar) continue;
+
+            $concepto = $regla['concepto'];
+            if (!$regla['configuracion']) {
+                throw ValidationException::withMessages(['solicitud' => "Vincula un asiento a la regla «{$concepto}» en Tipos de ahorro."]);
+            }
+            if (!$debito) {
+                throw ValidationException::withMessages(['solicitud' => 'Configura una transacción de retiro DCT activa.']);
+            }
+            $saldo -= (int) round($regla['valor'] * 100);
+            if ($saldo < 0) {
+                throw ValidationException::withMessages(['solicitud' => "Saldo insuficiente para cobrar «{$concepto}». El depósito sigue pendiente."]);
+            }
+
+            $retiro = new CustomerMovimiento([
+                'code' => BaseController::generarCodigo('customer_movimientos', 9),
+                'company_id' => $empresa, 'customer_id' => $cliente->id,
+                'customer_code' => $cliente->code, 'customer_tipo_ahorro_id' => $cuenta->id,
+                'customer_name' => $cliente->nombres . ' ' . $cliente->apellidos,
+                'customer_ruc' => $cliente->numero_documento, 'customer_address' => $cliente->direccion,
+                'customer_telefono' => $cliente->telefono, 'banco_id' => $regla['banco'],
+                'type_transaction_id' => $debito->id, 'type_transaction_name' => $debito->name,
+                'type_transaction_action' => $debito->action, 'afecta' => $debito->afecta,
+                'valor_movimiento' => $regla['valor'],
+                'saldo_general' => round($this->valorTotalEmpresa() - $regla['valor'], 2),
+                'observation' => ($regla['multa'] ? 'Multa autorizada' : 'Débito') . " - $concepto - Solicitud #{$solicitud->id}",
+                'user_created_id' => Auth::id(), 'date_created' => date('Y-m-d'), 'hour_created' => date('H:i:s'),
+            ]);
+            $retiro->config_plan_regla_id = $regla['configuracion'];
+            $retiro->save();
+            $asiento = AsientosHeader::where('company_id', $empresa)->where('customer_movimiento_id', $retiro->id)
+                ->where('status', true)->first();
+            if (!$asiento || $asiento->pendiente_contable || $asiento->config_plan_header_id != $regla['configuracion']
+                || !AsientosHeader::estaCuadrado($asiento->id)) {
+                throw ValidationException::withMessages(['solicitud' =>
+                    "No se pudo contabilizar «{$concepto}». Revisa la configuración #{$regla['configuracion']} y el período contable."]);
+            }
+            CustomerHistorialController::guardarHistorialAutomatica($retiro->code, $debito->id, $retiro->valor_movimiento,
+                $cliente->code, $retiro->saldo_general, $retiro->date_created, $cuenta->id);
+            BaseController::guardarValoresCartola($cuenta->id, $cliente->id, $retiro, $debito);
+            $reglas[$indice]['retiro_id'] = $retiro->id;
+            $reglas[$indice]['asiento_id'] = $asiento->id;
+        }
+        $solicitud->reglas_aprobacion = json_encode([
+            'usuario_id' => Auth::id(), 'fecha' => now()->toDateTimeString(),
+            'depositos' => $depositos, 'reglas' => $reglas,
+        ], JSON_THROW_ON_ERROR);
     }
 
     private function valorTotalEmpresa()

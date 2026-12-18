@@ -265,9 +265,14 @@ class AsientosHeader extends Model
                 ];
                 return $data;
             }
-            $queryHeader = ConfigPlanHeader::where('company_id', Auth::user()->company_id)
-                ->where('type_transaction_id', $transaction->id)
-                ->where('status', true);
+            $configRegla = !$general && $table === 'customer_movimientos' ? $movimientos->config_plan_regla_id : null;
+            $queryHeader = ConfigPlanHeader::where('company_id', Auth::user()->company_id)->where('status', true);
+            if ($configRegla) {
+                // Cada retiro conserva la plantilla elegida al aprobar el depósito.
+                $queryHeader->where('id', $configRegla);
+            } else {
+                $queryHeader->where('type_transaction_id', $transaction->id);
+            }
             if (in_array($transaction->name_corto, ['EUS', 'ENC'], true)) {
                 $queryHeader->where('concepto_id', $idEgreso);
             }
@@ -436,7 +441,49 @@ class AsientosHeader extends Model
                         break;
                 }
 
-                switch ($transaction->name_corto) {
+                switch ($configRegla ? 'REGLA_AHORRO' : $transaction->name_corto) {
+                    case 'REGLA_AHORRO':
+                        $lineas = [];
+                        foreach ($configDetalle as $detalle) {
+                            if ($detalle->tabla || !in_array($detalle->campo_foraneo, [null, '', 'valor', 'valor_movimiento'], true)) {
+                                return ['code' => '204', 'msg' => 'La configuración de la regla debe usar el importe del retiro.'];
+                            }
+                            $plan = PlanCuentas::where('company_id', $company->id)->where('status', true)
+                                ->find($detalle->plan_cuentas_id);
+                            if (!$plan) {
+                                return ['code' => '204', 'msg' => 'La regla contiene una cuenta contable inexistente o inactiva.'];
+                            }
+                            if ($plan->banco_id && $plan->banco_id != $movimientos->banco_id) {
+                                continue;
+                            }
+                            $lado = (int) $detalle->debe_haber;
+                            if (isset($lineas[$lado])) {
+                                return ['code' => '204', 'msg' => 'Hay varias cuentas aplicables al mismo lado del asiento de la regla.'];
+                            }
+                            $lineas[$lado] = $plan->id;
+                        }
+                        if (!isset($lineas[0], $lineas[1]) || $lineas[0] == $lineas[1]) {
+                            return ['code' => '204', 'msg' => 'Revise el Debe, el Haber y el banco de la regla.'];
+                        }
+                        DB::transaction(function () use ($asientosHeader, $movimientos, $lineas) {
+                            $asientosHeader->detalles()->delete();
+                            foreach ($lineas as $lado => $planId) {
+                                AsientosDetalle::create([
+                                    'company_id' => $movimientos->company_id,
+                                    'asientos_header_id' => $asientosHeader->id,
+                                    'plan_cuentas_id' => $planId,
+                                    'valor' => $movimientos->valor_movimiento,
+                                    'sedes_centro_costos_id' => self::buscarSedesCentroCostos($movimientos->user_created_id),
+                                    'debe_haber' => $lado,
+                                    'fecha_contable' => $asientosHeader->fecha_contable,
+                                    'fecha_creacion' => now(),
+                                    'user_created' => $movimientos->user_created_id,
+                                    'observacion' => $movimientos->observation,
+                                    'status' => true,
+                                ]);
+                            }
+                        });
+                        break;
                     case 'GAS': //GASTOS DE CAJA
                         AsientosDetalle::where('company_id', Auth::user()->company_id)->where('asientos_header_id', $asientosHeader->id)->delete();
                         foreach ($configDetalle as $key => $value) {

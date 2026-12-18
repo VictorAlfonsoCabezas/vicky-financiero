@@ -55,7 +55,7 @@
                                 <div class="d-flex flex-wrap gap-1 approval-actions">
                                     <button type="button" class="btn btn-outline-primary btn-sm" wire:click="abrirModal({{ $mov->id }})" data-bs-toggle="modal" data-bs-target="#modalGeneral1"><i class="fa fa-eye me-1" aria-hidden="true"></i> Detalles</button>
                                     @if ($mov->estado === 'PENDIENTE')
-                                    <button type="button" class="btn btn-success btn-sm" data-confirmar-aprobacion="{{ $mov->id }}" data-cliente="{{ $mov->nombres }} {{ $mov->apellidos }}" data-valor="{{ number_format((float) $mov->valor, 2, '.', ',') }}" wire:loading.attr="disabled" wire:target="aceptar,storeRechazar"><i class="fa fa-check-circle me-1" aria-hidden="true"></i> Aprobar</button>
+                                    <button type="button" class="btn btn-success btn-sm" wire:click="prepararAprobacion({{ $mov->id }})" wire:loading.attr="disabled" wire:target="prepararAprobacion,aceptar,storeRechazar"><i class="fa fa-check-circle me-1" aria-hidden="true"></i> Aprobar</button>
                                     <button type="button" class="btn btn-outline-danger btn-sm" wire:click="seleccionar({{ $mov->id }})" data-bs-toggle="modal" data-bs-target="#modalGeneral" wire:loading.attr="disabled" wire:target="aceptar,storeRechazar"><i class="fa fa-times-circle me-1" aria-hidden="true"></i> Rechazar</button>
                                     @endif
                                 </div>
