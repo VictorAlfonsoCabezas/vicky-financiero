@@ -137,9 +137,9 @@
                     </div>
                     <div class="border-top mt-4 pt-3">
                         <h5 class="mb-3">Vinculación contable</h5>
-                        <label class="form-label" for="cuentaContableId">Cuenta contable bancaria *</label>
-                        <select class="form-select" id="cuentaContableId" wire:model.defer="cuentaContableId" required>
-                            <option value="">Seleccione una cuenta</option>
+                        <label class="form-label" for="cuentaContableId">Cuenta contable bancaria (opcional)</label>
+                        <select class="form-select" id="cuentaContableId" wire:model.defer="cuentaContableId">
+                            <option value="">Sin vincular</option>
                             @foreach ($cuentas as $cuenta)
                                 <option value="{{ $cuenta->id }}">{{ $cuenta->codigo }} · {{ $cuenta->nombre }}</option>
                             @endforeach

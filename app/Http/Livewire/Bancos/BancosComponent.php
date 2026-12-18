@@ -58,9 +58,12 @@ class BancosComponent extends Component
             $banco = $this->id_seleccionado
                 ? Bancos::where('company_id', $empresa)->lockForUpdate()->findOrFail($this->id_seleccionado)
                 : new Bancos();
-            $cuenta = PlanCuentas::deMovimiento($empresa)->bancarias()->lockForUpdate()->find($this->cuentaContableId);
-            if (!$cuenta || ($cuenta->banco_id && $cuenta->banco_id != $banco->id)) {
-                throw ValidationException::withMessages(['cuentaContableId' => 'Seleccione una cuenta bancaria activa y disponible.']);
+            $cuenta = null;
+            if ($this->cuentaContableId) {
+                $cuenta = PlanCuentas::deMovimiento($empresa)->bancarias()->lockForUpdate()->find($this->cuentaContableId);
+                if (!$cuenta || ($cuenta->banco_id && $cuenta->banco_id != $banco->id)) {
+                    throw ValidationException::withMessages(['cuentaContableId' => 'Seleccione una cuenta bancaria activa y disponible.']);
+                }
             }
             if (!$banco->exists) {
                 $banco->fecha_creacion = now();
@@ -72,6 +75,15 @@ class BancosComponent extends Component
             $banco->numero_cuenta = $this->numero_cuenta;
             $banco->save();
 
+            if (!$cuenta) {
+                // Solo desvincular si el formulario pudo mostrar una cuenta única.
+                $actuales = PlanCuentas::deMovimiento($empresa)->bancarias()
+                    ->where('banco_id', $banco->id)->lockForUpdate()->get();
+                if ($actuales->count() === 1) {
+                    $actuales->first()->update(['banco_id' => null]);
+                }
+                return;
+            }
             PlanCuentas::where('company_id', $empresa)->bancarias()->where('banco_id', $banco->id)
                 ->where('id', '!=', $cuenta->id)->update(['banco_id' => null]);
             $cuenta->banco_id = $banco->id;
@@ -103,7 +115,7 @@ class BancosComponent extends Component
 
     protected $rules = [
         'nombre' => 'required',
-        'cuentaContableId' => 'required|integer|min:1',
+        'cuentaContableId' => 'nullable|integer|min:1',
     ];
 
 
