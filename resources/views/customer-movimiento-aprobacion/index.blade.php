@@ -47,6 +47,9 @@
                         text: datos.cliente + ' · ' + regla.concepto + ' · $' + regla.valor +
                             '. Si eliges no cobrar, se omitirá solo esta regla.',
                         icon: 'warning',
+                        showCloseButton: true,
+                        closeButtonAriaLabel: 'Cerrar y dejar la solicitud pendiente',
+                        allowEscapeKey: true,
                         showCancelButton: true,
                         confirmButtonText: 'Sí, cobrar multa',
                         cancelButtonText: 'No cobrar multa',
