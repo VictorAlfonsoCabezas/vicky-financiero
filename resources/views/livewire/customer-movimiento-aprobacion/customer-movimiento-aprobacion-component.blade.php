@@ -78,43 +78,7 @@
         </div>
     </div>
     <div wire:ignore.self class="modal fade" id="modalGeneral1" tabindex="-1" aria-labelledby="approval-details-title" aria-hidden="true" data-bs-backdrop="static">
-        <div class="modal-dialog modal-lg modal-dialog-scrollable">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h4 class="modal-title" id="approval-details-title"><i class="fa fa-file-invoice text-primary me-2" aria-hidden="true"></i> Detalles de la solicitud</h4><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
-                </div>
-                <div class="modal-body">
-                    <div wire:loading wire:target="abrirModal" class="alert alert-info" role="status">Cargando detalles...</div>
-                    <div wire:loading.remove wire:target="abrirModal">
-                        <div class="approval-amount mb-4"><small class="text-muted d-block">Valor solicitado</small>
-                            <h3 class="mb-0">$ {{ number_format((float) $valor, 2, '.', ',') }}</h3>
-                        </div>
-                        <dl class="row g-3 mb-4">
-                            <dt class="col-sm-4">Solicitante</dt>
-                            <dd class="col-sm-8">{{ $user_nombres ?: 'No disponible' }}</dd>
-                            <dt class="col-sm-4">Fecha de solicitud</dt>
-                            <dd class="col-sm-8">{{ $fecha_creacion }}</dd>
-                            <dt class="col-sm-4">Banco / cuenta</dt>
-                            <dd class="col-sm-8">{{ $banco ?: 'Sin banco registrado' }} {{ $numero_cuenta }}</dd>
-                            <dt class="col-sm-4">Comprobante</dt>
-                            <dd class="col-sm-8">{{ $comprobante ?: 'No registrado' }}</dd>
-                            <dt class="col-sm-4">Número de depósito</dt>
-                            <dd class="col-sm-8">{{ $numero_deposito ?: 'No registrado' }}</dd>
-                            <dt class="col-sm-4">Observación</dt>
-                            <dd class="col-sm-8">{{ $observacionTransferencia ?: 'Sin observación' }}</dd>
-                        </dl>
-                        @if ($path)
-                        <div class="border rounded p-3">
-                            <h5><i class="fa fa-paperclip me-1" aria-hidden="true"></i> Comprobante adjunto</h5><a href="{{ asset($path) }}" target="_blank" rel="noopener" class="btn btn-outline-primary btn-sm mb-3"><i class="fa fa-external-link-alt me-1" aria-hidden="true"></i> Abrir comprobante</a><img class="img-fluid d-block mx-auto" src="{{ asset($path) }}" alt="Comprobante de la solicitud">
-                        </div>
-                        @else
-                        <div class="alert alert-light mb-0"><i class="fa fa-paperclip me-1" aria-hidden="true"></i> Esta solicitud no tiene un comprobante adjunto.</div>
-                        @endif
-                    </div>
-                </div>
-                <div class="modal-footer"><button type="button" class="btn btn-white" data-bs-dismiss="modal">Cerrar</button></div>
-            </div>
-        </div>
+        @include('livewire.customer-movimiento-aprobacion.detalles')
     </div>
     <div wire:ignore.self class="modal fade" id="modalGeneral" tabindex="-1" aria-labelledby="approval-reject-title" aria-hidden="true" data-bs-backdrop="static">
         <div class="modal-dialog modal-dialog-scrollable">

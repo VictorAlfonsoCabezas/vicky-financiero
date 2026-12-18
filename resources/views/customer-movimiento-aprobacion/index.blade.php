@@ -20,6 +20,12 @@
     .approval-module .modal-content > form > .modal-body { overflow-y: auto; min-height: 0; }
     .approval-module dd { margin-bottom: 0; overflow-wrap: anywhere; }
     .approval-amount { padding: 16px; border-radius: 6px; background: #cce3f8; color: #15395a; font-variant-numeric: tabular-nums; }
+    .approval-section { font-size: 14px; font-weight: 600; padding-bottom: 12px; margin-bottom: 16px; border-bottom: 1px solid #dee2e6; }
+    .approval-section > i { color: #348fe2; }
+    .approval-detail-table { min-width: 580px; }
+    .approval-detail-table th { background: #f0f3f5; white-space: nowrap; }
+    .approval-detail-table td { overflow-wrap: anywhere; min-width: 105px; }
+    .approval-receipt { max-height: 55vh; object-fit: contain; }
     @media (max-width: 767px) { .approval-module .page-header { font-size: 24px; } }
 </style>
 @stop
@@ -33,6 +39,11 @@
             if (!component || Swal.isVisible()) return;
 
             const decisiones = {};
+            const validarImporte = valor => {
+                if (!/^\d{1,6}([.,]\d{1,2})?$/.test(valor) || Number(valor.replace(',', '.')) <= 0) {
+                    return 'Ingresa un valor entre $0,01 y $999999,99 con hasta dos decimales.';
+                }
+            };
             const resumen = document.createElement('div');
             const agregar = texto => {
                 const fila = document.createElement('p');
@@ -40,7 +51,29 @@
                 resumen.appendChild(fila);
             };
             agregar(datos.cliente + ' · Depósito de $' + datos.valor);
+            if (datos.reglas.some(regla => !regla.multa)) {
+                agregar('Puedes ajustar los retiros en dólares solo para este depósito.');
+            }
             for (const regla of datos.reglas) {
+                if (!regla.multa) {
+                    const fila = document.createElement('label');
+                    fila.className = 'd-flex align-items-center justify-content-between gap-2 mb-3 text-start';
+                    const concepto = document.createElement('span');
+                    concepto.textContent = regla.concepto;
+                    const original = document.createElement('small');
+                    original.className = 'd-block text-muted';
+                    original.textContent = 'Original $' + regla.valor;
+                    concepto.appendChild(original);
+                    const campo = document.createElement('input');
+                    campo.className = 'form-control text-end';
+                    campo.style.width = '8rem';
+                    campo.inputMode = 'decimal';
+                    campo.dataset.regla = regla.id;
+                    campo.defaultValue = regla.valor;
+                    fila.append(concepto, campo);
+                    resumen.appendChild(fila);
+                    continue;
+                }
                 if (regla.multa) {
                     const respuesta = await Swal.fire({
                         title: '¿Cobrar esta multa?',
@@ -50,11 +83,7 @@
                         input: 'text',
                         inputValue: regla.valor,
                         inputAttributes: { inputmode: 'decimal', 'aria-label': 'Valor de la multa en dólares' },
-                        inputValidator: valor => {
-                            if (!/^\d{1,6}([.,]\d{1,2})?$/.test(valor) || Number(valor.replace(',', '.')) <= 0) {
-                                return 'Ingresa un valor entre $0,01 y $999999,99 con hasta dos decimales.';
-                            }
-                        },
+                        inputValidator: validarImporte,
                         showCloseButton: true,
                         closeButtonAriaLabel: 'Cerrar y dejar la solicitud pendiente',
                         allowEscapeKey: true,
@@ -72,7 +101,7 @@
                         return;
                     }
                 }
-                const importe = regla.multa ? decisiones[regla.id] : regla.valor;
+                const importe = decisiones[regla.id];
                 agregar(regla.concepto + ' · ' + (importe === false ? 'Sin cobro' : 'Retiro de $' + importe));
             }
             await Swal.fire({
@@ -87,6 +116,16 @@
                 allowOutsideClick: () => !Swal.isLoading(),
                 allowEscapeKey: () => !Swal.isLoading(),
                 preConfirm: async () => {
+                    for (const campo of Swal.getPopup().querySelectorAll('input[data-regla]')) {
+                        const valor = campo.value.trim();
+                        const error = validarImporte(valor);
+                        if (error) {
+                            Swal.showValidationMessage(error);
+                            campo.focus();
+                            return false;
+                        }
+                        decisiones[campo.dataset.regla] = Number(valor.replace(',', '.')).toFixed(2);
+                    }
                     try {
                         await component.call('aceptar', datos.id, decisiones, datos.firma);
                     } catch (error) {

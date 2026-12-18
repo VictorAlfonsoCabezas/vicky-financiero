@@ -126,11 +126,11 @@ class CustomerMovimientoAprobacionTest extends TestCase
         $this->assertEquals(7, CustomerHistorial::count());
     }
 
-    public function testMultaEditadaSoloAfectaLaAprobacionActual()
+    public function testImportesEditadosSoloAfectanLaAprobacionActual()
     {
         $this->prepararReglas();
         $solicitud = $this->requestRow();
-        $this->confirmarReglas($solicitud, [39 => '99.00', 41 => '5.25'])->assertHasNoErrors();
+        $this->confirmarReglas($solicitud, [39 => '3.50', 40 => '0.75', 41 => '5.25'])->assertHasNoErrors();
         $registro = json_decode($solicitud->fresh()->reglas_aprobacion, true);
         $multa = $registro['reglas'][2];
         $this->assertEquals(1, $registro['usuario_id']);
@@ -138,11 +138,18 @@ class CustomerMovimientoAprobacionTest extends TestCase
         $this->assertSame('5.25', $multa['valor']);
         $this->assertTrue($multa['cobrar']);
         $this->assertEquals(2, TransaccionesCuentas::findOrFail(41)->valor_multa);
-        $this->assertEquals([100, 1, 1, 5.25], CustomerMovimiento::orderBy('id')->pluck('valor_movimiento')->all());
+        $this->assertEquals([100, 3.50, 0.75, 5.25], CustomerMovimiento::orderBy('id')->pluck('valor_movimiento')->all());
+        foreach ([0 => '3.50', 1 => '0.75'] as $indice => $valor) {
+            $regla = $registro['reglas'][$indice];
+            $this->assertSame('1.00', $regla['valor_original']);
+            $this->assertSame($valor, $regla['valor']);
+            $this->assertEquals([$valor, $valor], AsientosHeader::findOrFail($regla['asiento_id'])->detalles()->pluck('valor')->all());
+        }
         $this->assertEquals([5.25, 5.25], AsientosHeader::findOrFail($multa['asiento_id'])->detalles()->pluck('valor')->all());
-        $this->assertEquals(92.75, CartolaDetail::orderByDesc('id')->value('saldo_transaction'));
+        $this->assertEquals(90.50, CartolaDetail::orderByDesc('id')->value('saldo_transaction'));
         $this->assertEquals(5.25, CustomerHistorial::orderByDesc('id')->value('valor_movimiento'));
         $this->confirmarReglas($this->requestRow(), [41 => '0.50'])->assertHasNoErrors();
+        $this->assertEquals([1, 1, 0.50], CustomerMovimiento::orderBy('id')->pluck('valor_movimiento')->take(-3)->values()->all());
         $this->assertEquals(0.50, CustomerMovimiento::orderByDesc('id')->value('valor_movimiento'));
     }
 
@@ -150,6 +157,11 @@ class CustomerMovimientoAprobacionTest extends TestCase
     {
         $this->prepararReglas();
         $solicitud = $this->requestRow();
+        foreach ([false, '0', '1.001', '99.01'] as $valor) {
+            $this->confirmarReglas($solicitud, [39 => $valor, 41 => false])->assertHasErrors('solicitud');
+            $this->assertSame('PENDIENTE', $solicitud->fresh()->estado);
+            $this->assertEquals(0, CustomerMovimiento::count());
+        }
         foreach (['0', '-1', '0.001', '1e2', '1000000', '98.01'] as $valor) {
             $this->confirmarReglas($solicitud, [41 => $valor])->assertHasErrors('solicitud');
             $this->assertSame('PENDIENTE', $solicitud->fresh()->estado);
@@ -409,6 +421,26 @@ class CustomerMovimientoAprobacionTest extends TestCase
         \Livewire\Livewire::test(CustomerMovimientoAprobacionComponent::class)
             ->assertSee('Aprobación de movimientos')->assertSee('Aprobar')->assertSee('Detalles')
             ->set('search', 'NO-EXISTE')->assertSee('No hay solicitudes para estos filtros');
+    }
+
+    public function testDetallesCambianConLaSolicitudYConservanLosImportesAprobados()
+    {
+        $this->prepararReglas();
+        $aprobada = $this->requestRow(['path' => 'comprobantes/prueba.jpg']);
+        $this->confirmarReglas($aprobada, [39 => '3.75', 41 => false])->assertHasNoErrors();
+        $rechazada = $this->requestRow(['estado' => 'RECHAZADO', 'razon_rechazado' => 'Referencia repetida',
+            'path' => 'comprobantes/prueba.pdf']);
+        $pendiente = $this->requestRow();
+        \Livewire\Livewire::test(CustomerMovimientoAprobacionComponent::class)
+            ->call('abrirModal', $aprobada->id)
+            ->assertSee('Cliente y cuenta')->assertSee('CTA001')->assertSee('Reglas de la aprobación')
+            ->assertSee('$ 3.75')->assertSee('Sin cobro')->assertSee('comprobantes/prueba.jpg')
+            ->call('abrirModal', $rechazada->id)
+            ->assertSee('Referencia repetida')->assertSee('comprobantes/prueba.pdf')
+            ->assertDontSee('comprobantes/prueba.jpg')->assertDontSee('Reglas de la aprobación')
+            ->call('abrirModal', $pendiente->id)
+            ->assertSee('Sin revisar')->assertSee('Esta solicitud no tiene un comprobante adjunto.')
+            ->assertDontSee('comprobantes/prueba.pdf')->assertSet('detalleSolicitud.motivo', null);
     }
 
     public function testDetailsHandleMissingBankAndClearPreviousRejectionReason()

@@ -61,6 +61,7 @@ class CustomerMovimientoAprobacionComponent extends Component
     public $path = '';
     public $fecha_creacion = '';
     public $user_nombres = '';
+    public $detalleSolicitud = [];
     public $search = '';
     public $razon_rechazo = '';
     public $movimiento = '';
@@ -78,6 +79,7 @@ class CustomerMovimientoAprobacionComponent extends Component
         $this->limpiarFormulario();
         if ($this->id_seleccionado !== 0) {
             $solocitud = $this->solicitudEmpresa($this->id_seleccionado);
+            $this->detalleSolicitud = $this->datosRevision($solocitud);
             $this->valor = $solocitud->valor;
             $this->observacion = $solocitud->observacion;
             $this->path = $solocitud->path;
@@ -98,8 +100,35 @@ class CustomerMovimientoAprobacionComponent extends Component
         }
     }
 
+    private function datosRevision(CustomerMovimientoSolicitud $solicitud): array
+    {
+        $empresa = Auth::user()->company_id;
+        $cliente = Customer::where('company_id', $empresa)->find($solicitud->customer_id);
+        $cuenta = $solicitud->cuenta()->where('company_id', $empresa)
+            ->where('customer_id', $solicitud->customer_id)->first();
+        $tipo = $cuenta ? $cuenta->tipoAhorros()->where('company_id', $empresa)->first() : null;
+        $registro = $solicitud->estado === 'APROBADO' ? json_decode((string) $solicitud->reglas_aprobacion, true) : null;
+        $rechazada = $solicitud->estado === 'RECHAZADO';
+        $usuarioId = $rechazada ? $solicitud->user_rechazado : ($registro['usuario_id'] ?? null);
+        $revisor = $usuarioId ? \App\User::where('company_id', $empresa)->find($usuarioId) : null;
+
+        return [
+            'cliente' => $cliente ? trim($cliente->nombres . ' ' . $cliente->apellidos) : '',
+            'documento' => $cliente->numero_documento ?? '',
+            'tipo' => $tipo->name ?? '',
+            'cuenta' => $cuenta->codigo ?? '',
+            'estado' => $solicitud->estado,
+            'forma' => trim((string) optional(FormasPago::find($solicitud->forma_pago_id))->nombre),
+            'revisor' => $revisor ? trim($revisor->firstname . ' ' . $revisor->lastname) : '',
+            'fecha_revision' => $rechazada ? $solicitud->fecha_rechazado : ($registro['fecha'] ?? null),
+            'motivo' => $rechazada ? $solicitud->razon_rechazado : null,
+            'reglas' => $registro['reglas'] ?? [],
+        ];
+    }
+
     private function limpiarFormulario()
     {
+        $this->detalleSolicitud = [];
         $this->valor = 0;
         $this->reset(['observacion', 'path', 'fecha_creacion', 'user_nombres', 'razon_rechazo', 'banco', 'numero_cuenta', 'observacionTransferencia', 'comprobante', 'numero_deposito']);
         $this->resetErrorBag();
@@ -171,20 +200,19 @@ class CustomerMovimientoAprobacionComponent extends Component
                     throw ValidationException::withMessages(['solicitud' => 'Confirma nuevamente el depósito y sus reglas vigentes.']);
                 }
                 foreach ($reglas as $indice => $regla) {
-                    if (!$regla['multa']) continue;
-                    $decision = $decisiones[$regla['id']] ?? null;
+                    $decision = $decisiones[$regla['id']] ?? ($regla['multa'] ? null : $regla['valor']);
                     if ($decision === null) {
                         throw ValidationException::withMessages(['solicitud' => 'Falta confirmar si se cobra la multa de ' . $regla['concepto']]);
                     }
                     $reglas[$indice]['valor_original'] = $regla['valor'];
-                    if ($decision === false) {
+                    if ($regla['multa'] && $decision === false) {
                         $reglas[$indice]['valor'] = '0.00';
                         continue;
                     }
                     // Las confirmaciones anteriores enviaban true para cobrar el importe original.
-                    $importe = $decision === true ? $regla['valor'] : $decision;
+                    $importe = $regla['multa'] && $decision === true ? $regla['valor'] : $decision;
                     if (!is_string($importe) || !preg_match('/\A\d{1,6}(?:\.\d{1,2})?\z/', $importe) || (float) $importe <= 0) {
-                        throw ValidationException::withMessages(['solicitud' => 'Importe de multa inválido. Usa un valor positivo de hasta seis enteros y dos decimales.']);
+                        throw ValidationException::withMessages(['solicitud' => 'Importe inválido para ' . $regla['concepto'] . '. Usa un valor positivo de hasta seis enteros y dos decimales.']);
                     }
                     $reglas[$indice]['valor'] = number_format((float) $importe, 2, '.', '');
                 }
