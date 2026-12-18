@@ -127,6 +127,12 @@ class AsientosHeader extends Model
 
     private static function registrarImporteAhorro($asientosHeader, $movimientos, $configDetalle)
     {
+        // Una plantilla adicional con un par fijo define sus propias cuentas.
+        // Las reglas y las plantillas con alternativas requieren seleccionar el banco.
+        $parFijo = $asientosHeader->adicional_ahorro
+            && $configDetalle->count() === 2
+            && $configDetalle->where('debe_haber', 1)->count() === 1
+            && $configDetalle->where('debe_haber', 0)->count() === 1;
         $lineas = [];
         foreach ($configDetalle as $detalle) {
             if ($detalle->tabla || !in_array($detalle->campo_foraneo, [null, '', 'valor', 'valor_movimiento'], true)) {
@@ -137,8 +143,8 @@ class AsientosHeader extends Model
             if (!$plan) {
                 return ['code' => '204', 'msg' => 'La configuración contiene una cuenta contable inexistente o inactiva.'];
             }
-            if (($plan->banco_id && $plan->banco_id != $movimientos->banco_id)
-                || ($movimientos->banco_id && self::esCuentaCaja($plan))) {
+            if (!$parFijo && (($plan->banco_id && $plan->banco_id != $movimientos->banco_id)
+                || ($movimientos->banco_id && self::esCuentaCaja($plan)))) {
                 continue;
             }
             $lado = (int) $detalle->debe_haber;

@@ -1,4 +1,10 @@
 <div class="savings-module">
+    @if ($confirmacionCuenta)
+        <div class="alert alert-success d-flex align-items-center justify-content-between" role="status">
+            <span>{{ $confirmacionCuenta }}</span>
+            <button type="button" class="btn-close" wire:click="$set('confirmacionCuenta', '')" aria-label="Cerrar"></button>
+        </div>
+    @endif
     <div class="savings-heading">
         <div>
             <div class="text-muted small mb-1">SOCIOS / AHORROS</div>
@@ -197,11 +203,7 @@
                             </thead>
                             <tbody>
                                 @forelse ($detalle->reverse() as $key => $det)
-                                @if($det->carga_masiva)
-                                <tr style="background-color: #abebc6;">
-                                    @else
-                                <tr>
-                                    @endif
+                                <tr wire:key="movimiento-cuenta-{{ $det->id }}" @if($det->carga_masiva) style="background-color: #abebc6;" @endif>
                                     <td style="width: 280px;">
                                         {{ $this->convertirFecha($det->date_created) }}
                                         <small>{{ $det->hour_created }}</small><br>
@@ -437,7 +439,7 @@
                                 <div class="form-group">
                                     <label># Cuenta
                                         {!! (Auth::user()->permiso_numero_cuentas) ? '<i class="fa fa-edit" style="color: #c58787;"></i>' : '' !!}</label>
-                                    <input type="number" class="form-control" wire:model="numeroCuenta"
+                                    <input type="text" inputmode="numeric" class="form-control" wire:model="numeroCuenta"
                                         placeholder="0000000001" maxlength="10"
                                         oninput="if(this.value.length > 10) this.value = this.value.slice(0, 10);"
                                         {{(Auth::user()->permiso_numero_cuentas) ? '' : 'readonly'}}
@@ -449,7 +451,10 @@
                     </div>
                     <div class="modal-footer justify-content-between">
                         <button type="button" class="btn btn-default" data-bs-dismiss="modal">Cerrar</button>
-                        <button type="submit" class="btn btn-primary">Crear Cuenta</button>
+                        <button type="submit" class="btn btn-primary" wire:loading.attr="disabled" wire:target="storeCuenta">
+                            <span wire:loading.remove wire:target="storeCuenta">Crear cuenta</span>
+                            <span wire:loading wire:target="storeCuenta">Guardando…</span>
+                        </button>
                     </div>
                 </form>
             </div>
@@ -508,9 +513,8 @@
                                 <div class="col-12 col-md-6">
                                     <label>Forma de Pago</label>
 
-                                    <select class="form-control" wire:model="forma_pago_id"
-                                        wire:change="cambioFormaPago($event.target.value)">
-                                        <option selected>- Seleccione -</option>
+                                    <select class="form-control" wire:model="forma_pago_id" required>
+                                        <option value="">- Seleccione -</option>
                                         @foreach ($formasPago as $fp)
                                         <option value="{{ $fp->id }}">{{ $fp->nombre }}</option>
                                         @endforeach
@@ -527,17 +531,20 @@
                             @if ($pagoTipoBanco)
                             <div class="row mb-4">
                                 <div class="col-12 col-md-6">
-                                    <label>Bancos</label>
-                                    <select class="form-control" wire:model="banco_id">
+                                    <label>{{ $tipo_transaccion === 'EG' && !$nota_debito ? 'Cuenta bancaria de origen' : 'Bancos' }}</label>
+                                    <select class="form-control" wire:model="banco_id" required>
                                         <option value="">- Seleccione -</option>
                                         @foreach ($bancos as $ban)
                                         <option value="{{ $ban->id }}">{{ $ban->nombre }} #{{(empty($ban->numero_cuenta) ? '' : $ban->numero_cuenta)}}</option>
                                         @endforeach
                                     </select>
+                                    @if ($tipo_transaccion === 'EG' && !$nota_debito && $bancos->isEmpty())
+                                        <small class="text-danger">No hay cuentas disponibles. Revisa el número de cuenta en Bancos y el Haber de EGRESOS.</small>
+                                    @endif
                                 </div>
                                 <div class="col-12 col-md-6">
-                                    <label># Depósito</label>
-                                    <input type="text" class="form-control" placeholder="# Deposito"
+                                    <label>{{ $tipo_transaccion === 'EG' ? 'Referencia del retiro' : '# Depósito' }}</label>
+                                    <input type="text" class="form-control" placeholder="{{ $tipo_transaccion === 'EG' ? 'Referencia' : '# Depósito' }}"
                                         wire:model="numero_deposito" id="numero_deposito">
                                 </div>
                             </div>
@@ -565,8 +572,10 @@
                     </div>
                     <div class="modal-footer justify-content-between">
                         <button type="button" class="btn btn-default" data-bs-dismiss="modal">Cerrar</button>
-                        <button type="submit"
-                            class="btn btn-default">{{ $this->tipo_transaccion == 'IN' ? 'AHORRAR' : 'RETIRAR' }}</button>
+                        <button type="submit" class="btn btn-primary" wire:loading.attr="disabled" wire:target="storeAhorroRetiro">
+                            <span wire:loading.remove wire:target="storeAhorroRetiro">{{ $this->tipo_transaccion == 'IN' ? ($pagoTipoBanco ? 'Enviar a aprobación' : 'Ahorrar') : 'Retirar' }}</span>
+                            <span wire:loading wire:target="storeAhorroRetiro">Guardando…</span>
+                        </button>
                     </div>
                 </form>
             </div>

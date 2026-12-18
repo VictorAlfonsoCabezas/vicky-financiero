@@ -182,6 +182,32 @@ class CustomerMovimientoAprobacionTest extends TestCase
         $this->assertEquals(0, $adicional->detalles()->count());
     }
 
+    public function testAdicionalFijoRespetaElBancoConfiguradoEnEfectivoYConOtroBanco()
+    {
+        $this->prepararReglas();
+        DB::table('tipo_ahorros')->update(['config_plan_deposito_id' => 39, 'config_plan_retiro_id' => 40]);
+        TypeTransaction::create(['id' => 5, 'company_id' => 10, 'name_corto' => 'EG', 'name' => 'Retiro', 'action' => 'R']);
+        ConfigPlanHeader::where('id', 41)->update(['type_transaction_id' => 5]);
+        PlanCuentas::create(['id' => 3, 'company_id' => 10, 'codigo' => '1.1.03.05', 'banco_id' => 3]);
+        foreach ([39 => 1, 40 => 0] as $config => $lado) {
+            ConfigPlanDetalle::where('config_plan_header_id', $config)->where('debe_haber', $lado)
+                ->update(['plan_cuentas_id' => 3]);
+            $movimiento = CustomerMovimiento::create([
+                'company_id' => 10, 'customer_id' => 1, 'customer_tipo_ahorro_id' => 1,
+                'type_transaction_id' => $lado ? 1 : 5, 'type_transaction_action' => $lado ? 'S' : 'R',
+                'banco_id' => $lado ? null : 1, 'valor_movimiento' => 1000, 'status' => true,
+                'date_created' => date('Y-m-d'), 'hour_created' => '10:00:00', 'user_created_id' => 1,
+            ]);
+            AsientosHeader::recalcularAsientos($movimiento->id);
+            $asientos = AsientosHeader::where('customer_movimiento_id', $movimiento->id)->get();
+            $this->assertCount(2, $asientos);
+            $extra = $asientos->firstWhere('adicional_ahorro', 1);
+            $this->assertFalse($extra->pendiente_contable);
+            $this->assertEquals($lado ? [3, 2] : [1, 3], $extra->detalles()->pluck('plan_cuentas_id')->all());
+            $this->assertEquals([1000, 1000], $extra->detalles()->pluck('valor')->all());
+        }
+    }
+
     public function testRetiroAdicionalSeleccionaBancoYSeAnulaConElMovimiento()
     {
         $this->prepararReglas();

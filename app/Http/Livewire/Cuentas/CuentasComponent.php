@@ -25,6 +25,8 @@ use App\Models\HeaderCalculadora;
 use App\Models\CustomerMovimientoDetalleCalculadora;
 use App\Models\CartolaHeader;
 use App\Models\Company;
+use App\Models\ConfigPlanHeader;
+use App\Models\PlanCuentas;
 use App\Models\Country;
 use App\Models\CreditFolderDetail;
 use App\Models\CreditFolderHeader;
@@ -86,6 +88,7 @@ class CuentasComponent extends Component
     public $tipoAhorroColor = 0;
     public $tipoAhorroCuenta = '';
     public $numeroCuenta = '';
+    public $confirmacionCuenta = '';
     public $interes = [];
     public $cuenta_valor = '';
     public $tipo_ahorros_programados_detalle_id = 0;
@@ -240,6 +243,8 @@ class CuentasComponent extends Component
 
     public function abrirModalTipo()
     {
+        $this->confirmacionCuenta = '';
+        $this->reset(['forma_pago_id', 'banco_id', 'numero_deposito', 'comprobante', 'pagoTipoBanco', 'numeroCuenta']);
         $this->tipoAhorroColor = 0;
         $this->tipoAhorroCuenta = '';
         $this->cuenta_valor = '';
@@ -280,6 +285,9 @@ class CuentasComponent extends Component
 
     public function tipoTransaccion($tipo)
     {
+        $this->nota_debito = false;
+        $this->confirmacionCuenta = '';
+        $this->pagoTipoBanco = false;
         $this->tipo_transaccion = $tipo;
         $this->primerAhorroValores = 0;
         if ($tipo == 'IN') {
@@ -299,7 +307,7 @@ class CuentasComponent extends Component
         $this->valor_transaccion = '';
         $this->observacion_transaccion = '';
         $this->comprobante = '';
-        $this->banco_id = 1;
+        $this->banco_id = '';
         $this->numero_deposito = '';
         $this->forma_pago_id = 1;
         $this->envio_whatsapp = true;
@@ -381,9 +389,6 @@ class CuentasComponent extends Component
 
     public function storeCuenta()
     {
-        $tipoAhorros = TipoAhorros::find($this->selectedTipoAhorro);
-        //$formaPago = FormasPago::find($this->forma_pago_id);
-
         $this->validate(
             [
                 'selectedTipoAhorro' => 'required',
@@ -401,6 +406,7 @@ class CuentasComponent extends Component
             ]
         );
 
+        $tipoAhorros = TipoAhorros::where('company_id', Auth::user()->company_id)->findOrFail($this->selectedTipoAhorro);
         if ($tipoAhorros->programado) {
 
             $cajaAbierta = Cajas::where('status', 'ABIERTA')
@@ -475,24 +481,16 @@ class CuentasComponent extends Component
         $newCuenta->valor = $this->cuenta_valor;
         $newCuenta->tipo_ahorros_programados_detalle_id = $this->tipo_ahorros_programados_detalle_id;
         $newCuenta->pago = $this->cuenta_pago;
-        $newCuenta->forma_pago_id = $this->forma_pago_id;
-        $newCuenta->comprobante = $this->comprobante;
-        $newCuenta->banco_id = $this->banco_id;
-        $newCuenta->numero_deposito = $this->numero_deposito;
-
-        //$newCuenta->status = true;
-        $formaPago = FormasPago::find($this->forma_pago_id);
-
-        if (
-            $formaPago &&
-            (
-                trim($formaPago->nombre) == 'TRANSFERENCIA' ||
-                trim($formaPago->nombre) == 'CHEQUE'
-            )
-        ) {
-            $newCuenta->status = 0;
-        } else {
-            $newCuenta->status = 1;
+        // Solo el formulario de ahorro programado incluye datos del pago inicial.
+        $newCuenta->status = 1;
+        if ($tipoAhorros->programado) {
+            $newCuenta->forma_pago_id = $this->forma_pago_id;
+            $newCuenta->comprobante = $this->comprobante;
+            $newCuenta->banco_id = $this->banco_id;
+            $newCuenta->numero_deposito = $this->numero_deposito;
+            if ($formaPago && in_array(trim($formaPago->nombre), ['TRANSFERENCIA', 'CHEQUE'], true)) {
+                $newCuenta->status = 0;
+            }
         }
         $newCuenta->save();
 
@@ -592,6 +590,7 @@ class CuentasComponent extends Component
             $cunetaClinete->save();
         }
         //        fin acreditacion automatica
+        $this->confirmacionCuenta = "Cuenta #{$nuevoCodigo} creada." . ($newCuenta->status ? '' : ' Pendiente de activación.');
         $this->dispatchBrowserEvent('closeModal');
     }
 
@@ -860,19 +859,20 @@ class CuentasComponent extends Component
                 ]
             );
 
+            if ($this->tipo_transaccion === 'EG' && !$this->nota_debito
+                && !$this->bancosParaRetiro(Auth::user()->company)->whereKey($this->banco_id)->exists()) {
+                $this->addError('banco_id', 'Selecciona una cuenta de origen activa. Revisa su vínculo en Bancos y el Haber de EGRESOS.');
+                return;
+            }
+
             // Cambiamos la transacción Notas credito y debito
             if ($this->tipo_transaccion == 'IN') {
-                $this->tipo_transaccion = $esDepositoCertificado ? 'APS' : 'DNC';
-                $this->dispatchBrowserEvent('alerta', [
-                    'titulo' => '<i class="fa fa-lock" aria-hidden="true"></i> Advertencia',
-                    'color' => 'warning',
-                    'mensaje' => "<b>Nota de Crédito:</b> Esta operación, requiere aprobación previa antes de ingresar como uma transaccion.</b>"
-                ]);
+                $codigoSolicitud = $esDepositoCertificado ? 'APS' : 'DNC';
 
                 // Enviar a aprobación
                 $transaction = TypeTransaction::where('company_id', Auth::user()->company_id)
-                    ->where('name_corto', $this->tipo_transaccion)
-                    ->first();
+                    ->where('name_corto', $codigoSolicitud)
+                    ->firstOrFail();
 
                 $solicitud = new CustomerMovimientoSolicitud();
                 $solicitud->company_id = Auth::user()->company_id;
@@ -889,6 +889,9 @@ class CuentasComponent extends Component
                 $solicitud->observacion = $this->observacion_transaccion;
                 $solicitud->save();
 
+                $this->confirmacionCuenta = "Solicitud #{$solicitud->id} por $" . number_format($solicitud->valor, 2)
+                    . ' guardada. El depósito está pendiente de aprobación y aún no afecta el saldo.';
+                $this->valor_transaccion = '';
                 $this->dispatchBrowserEvent('closeModal');
                 return;
             }
@@ -917,8 +920,8 @@ class CuentasComponent extends Component
                 "code" => $code,
                 "comprobante" => $this->comprobante,
                 // Nuevos
-                "banco_id" => ($this->forma_pago_id !== 1) ? $this->banco_id : null,
-                "numero_deposito" => ($this->forma_pago_id !== 1) ? $this->numero_deposito : null,
+                "banco_id" => (int) $this->forma_pago_id !== 1 ? $this->banco_id : null,
+                "numero_deposito" => (int) $this->forma_pago_id !== 1 ? $this->numero_deposito : null,
                 "forma_pago_id" => isset($this->forma_pago_id) ? $this->forma_pago_id : null,
                 "forma_pago_name" => isset(FormasPago::find($this->forma_pago_id)->nombre) ? FormasPago::find($this->forma_pago_id)->nombre : null,
                 "company_id" => Auth::user()->company_id,
@@ -978,6 +981,7 @@ class CuentasComponent extends Component
                 $color = 'danger';
                 $mensaje = 'El retiro se realizó correctamente';
             }
+            $this->confirmacionCuenta = $mensaje . ". Movimiento #{$movimientos->id}.";
             $data = [
                 'titulo' => 'Notificación',
                 'color' => $color,
@@ -1006,8 +1010,8 @@ class CuentasComponent extends Component
                     "code" => $code,
                     "comprobante" => $this->comprobante,
                     // Nuevos
-                    "banco_id" => ($this->forma_pago_id !== 1) ? $this->banco_id : null,
-                    "numero_deposito" => ($this->forma_pago_id !== 1) ? $this->numero_deposito : null,
+                    "banco_id" => (int) $this->forma_pago_id !== 1 ? $this->banco_id : null,
+                    "numero_deposito" => (int) $this->forma_pago_id !== 1 ? $this->numero_deposito : null,
                     "forma_pago_id" => isset($this->forma_pago_id) ? $this->forma_pago_id : null,
                     "forma_pago_name" => isset(FormasPago::find($this->forma_pago_id)->nombre) ? FormasPago::find($this->forma_pago_id)->nombre : null,
                     "company_id" => Auth::user()->company_id,
@@ -1060,6 +1064,7 @@ class CuentasComponent extends Component
             $this->dispatchBrowserEvent('closeModal');
             $color = 'success';
             $mensaje = 'Transaccion realizada con éxito';
+            $this->confirmacionCuenta = 'Depósito inicial registrado correctamente.';
             $data = [
                 'titulo' => 'Notificación',
                 'color' => $color,
@@ -1160,11 +1165,7 @@ class CuentasComponent extends Component
 
     public function cambioFormaPago($id)
     {
-        $formaPago = FormasPago::find($id);
-        $this->pagoTipoBanco = false;
-        if (trim($formaPago->nombre) == 'TRANSFERENCIA' || trim($formaPago->nombre) == 'CHEQUE') {
-            $this->pagoTipoBanco = true;
-        }
+        $this->cambioFormaPagoAhorroProgramado($id);
     }
 
     public function updatedFormaPagoId($id)
@@ -2308,7 +2309,7 @@ class CuentasComponent extends Component
             $customerFind = Customer::where('company_id', Auth::user()->company_id)->findOrFail($customer_id);
             $this->search = $customerFind->numero_documento;
         }
-        $tipoAhorros = TipoAhorros::where('status', true)->get();
+        $tipoAhorros = TipoAhorros::where('company_id', Auth::user()->company_id)->where('status', true)->get();
         $this->tipoAhorros = $tipoAhorros;
 
         // Formas de Pago
@@ -2319,6 +2320,28 @@ class CuentasComponent extends Component
         if ($tipoAhorro) {
             $this->interes = TipoAhorrosProgramadosDetalle::where('tipo_ahorros_id', $tipoAhorro->id)->get();
         }
+    }
+
+    private function bancosParaRetiro(Company $empresa)
+    {
+        $bancos = Bancos::where('company_id', $empresa->id)->where('status', true)
+            ->where('tipo_cuenta_id', '>', 0)->where('numero_cuenta', '!=', '');
+        if (!$empresa->puedeContabilizar(date('Y-m-d'))) {
+            return $bancos;
+        }
+
+        $egreso = TypeTransaction::where('company_id', $empresa->id)->where('name_corto', 'EG')->value('id');
+        $config = ConfigPlanHeader::where('company_id', $empresa->id)->where('status', true)
+            ->where('type_transaction_id', $egreso)->first();
+        if (!$egreso || !$config) {
+            return $bancos->whereRaw('1 = 0');
+        }
+
+        $haber = $config->detalles()->where('company_id', $empresa->id)->where('status', true)
+            ->where('debe_haber', false)->pluck('plan_cuentas_id');
+        $vinculos = PlanCuentas::deMovimiento($empresa->id)->bancarias()
+            ->whereIn('id', $haber)->whereNotNull('banco_id')->pluck('banco_id');
+        return $bancos->whereIn('id', $vinculos);
     }
 
     public function render()
@@ -2396,8 +2419,10 @@ class CuentasComponent extends Component
                     ->whereIn('type_transactions.name_corto', ['IN', 'EG', 'SE', 'SC', 'DEA', 'SOL', 'CVN', 'PVP', 'IFN', 'DCD', 'DFJ', 'DNC', 'DND', 'DCT', 'TRR', 'TRE', 'APS'])
                     ->where('customer_movimientos.customer_tipo_ahorro_id', $this->cuenta_selec)
                     ->where('customer_movimientos.status', true)
-                    //->orderBy('customer_movimientos.id', 'asc')
-                    //->select('*', DB::raw('(SELECT COUNT(*) FROM wha_envios WHERE wha_envios.proviene_id = customer_movimientos.id AND wha_envios.type_transacction_id = customer_movimientos.type_transaction_id) AS total'))
+                    // Acumular el saldo en orden cronológico. La vista invierte la lista al mostrarla.
+                    ->orderBy('customer_movimientos.date_created')
+                    ->orderBy('customer_movimientos.hour_created')
+                    ->orderBy('customer_movimientos.id')
                     ->get();
                 $valoTotal = 0;
                 foreach ($detalle as $valdet) {
@@ -2421,10 +2446,12 @@ class CuentasComponent extends Component
         $clientesTodos = Customer::all();
 
         // FIltrar bancos
-        if ($this->tipo_transaccion == 'IN') {
-            $bancos = Bancos::where('tipo_cuenta_id', '>', 0)->where('numero_cuenta', '!=', '')->where('status', true)->get();
+        if ($this->tipo_transaccion === 'EG' && !$this->nota_debito) {
+            $bancos = $this->bancosParaRetiro($company)->get();
+        } elseif ($this->tipo_transaccion == 'IN') {
+            $bancos = Bancos::where('company_id', $company->id)->where('tipo_cuenta_id', '>', 0)->where('numero_cuenta', '!=', '')->where('status', true)->get();
         } else {
-            $bancos = Bancos::where('tipo_cuenta_id', '=', 0)->where('status', true)->get();
+            $bancos = Bancos::where('company_id', $company->id)->where('tipo_cuenta_id', '=', 0)->where('status', true)->get();
         }
 
         return view('livewire.cuentas.cuentas-component', compact('customer', 'cliente', 'cuentas', 'detalle', 'filesCuenta', 'company', 'clientesTodos', 'bancos'));
