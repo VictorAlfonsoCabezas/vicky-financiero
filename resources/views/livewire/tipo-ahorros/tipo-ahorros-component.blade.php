@@ -250,11 +250,18 @@
                             </div>
                         </div>
                         <hr>
-                        <a wire:click="agregarReglaCuentaTransaacional()" class="btn bg-success btn-xs" style="color: white;" title="Agregar regla de ahorro">
-                            <i class="fa fa-plus"></i>
-                        </a>
+                        <div class="row g-2">
+                            <div class="col-md-9">
+                                @include('livewire.tipo-ahorros.asiento-regla', ['campo' => 'asientoNuevo', 'seleccion' => $asientoNuevo])
+                            </div>
+                            <div class="col-md-3 pt-md-4">
+                                <button type="button" wire:click="agregarReglaCuentaTransaacional" wire:loading.attr="disabled" class="btn btn-success btn-sm">
+                                    <i class="fa fa-plus"></i> Agregar regla
+                                </button>
+                            </div>
+                        </div>
                         <hr>
-                        <div class="row">
+                        <div class="table-responsive">
                             <table class="table table-hover">
                                 <thead>
                                     <tr>
@@ -266,12 +273,13 @@
                                         <th>%. / V Multa</th>
                                         <th>Valor Multa</th>
                                         <th>Banco</th>
-                                        <th>Accion</th>
+                                        <th>Asiento contable</th>
+                                        <th>Acciones</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    @foreach($this->reglasAhorro as $reglasAhorro)
-                                    <tr>
+                                    @foreach($reglas as $reglasAhorro)
+                                    <tr wire:key="regla-{{ $reglasAhorro->id }}">
                                         <td>{{$reglasAhorro->concepto}}</td>
                                         <td>{{$reglasAhorro->dia_mes}}</td>
                                         <td>
@@ -304,18 +312,34 @@
                                             @endif
                                         </td>
                                         <td>
-                                            {{$reglasAhorro->banco_nombre}} 
-                                            <br>                                         
-                                            {{$reglasAhorro->banco_numero}} 
-                                            
+                                            {{ $reglasAhorro->banco->nombre ?? 'No asignado' }}
+                                            <br>{{ $reglasAhorro->banco->numero_cuenta ?? '' }}
                                         </td>
                                         <td>
-                                            <a title="Eliminar regla {{ $reglasAhorro->concepto }}" wire:click="eliminarFormaPagarLiquidar({{ $reglasAhorro->id }})"class="btn bg-danger btn-xs" style="color: white;">
-                                                <i class="fa fa-plus"></i>
-                                            </a>
+                                            {{ $asientos->get($reglasAhorro->config_plan_header_id, $reglasAhorro->config_plan_header_id ? 'No disponible' : 'Sin vincular') }}
+                                        </td>
+                                        <td class="text-nowrap">
+                                            <button type="button" class="btn btn-outline-primary btn-xs" wire:click="editarAsiento({{ $reglasAhorro->id }})">
+                                                <i class="fa fa-pen"></i> Asiento
+                                            </button>
+                                            <button type="button" title="Eliminar regla {{ $reglasAhorro->concepto }}" wire:click="eliminarFormaPagarLiquidar({{ $reglasAhorro->id }})" class="btn btn-danger btn-xs">
+                                                <i class="fa fa-trash"></i>
+                                            </button>
                                         </td>
 
                                     </tr>
+                                    @if ($reglaEdicion == $reglasAhorro->id)
+                                        <tr wire:key="editar-asiento-{{ $reglasAhorro->id }}">
+                                            <td colspan="10" class="p-3">
+                                                <strong class="d-block mb-2">{{ $reglasAhorro->concepto }}</strong>
+                                                @include('livewire.tipo-ahorros.asiento-regla', ['campo' => 'asientoEdicion', 'seleccion' => $asientoEdicion])
+                                                <div class="mt-2">
+                                                    <button type="button" class="btn btn-primary btn-sm" wire:click="guardarAsiento" wire:loading.attr="disabled">Guardar vínculo</button>
+                                                    <button type="button" class="btn btn-default btn-sm" wire:click="cancelarAsiento">Cancelar</button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    @endif
                                     @endforeach                                   
                                 </tbody>
                             </table>

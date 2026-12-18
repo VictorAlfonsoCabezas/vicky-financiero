@@ -3,6 +3,9 @@
 namespace App\Http\Livewire\TipoAhorros;
 
 use App\Models\Bancos;
+use App\Models\ConfigPlanHeader;
+use App\Models\ConfigPlanDetalle;
+use Illuminate\Validation\Rule;
 use App\Models\HistoricoTransaccional;
 use App\Models\TipoAhorros;
 use App\Models\TipoAhorrosDetalle;
@@ -65,7 +68,9 @@ class TipoAhorrosComponent extends Component
     public $valor_multa = "";
     public $tipo_ahorro_id = "";
     public $banco_id = "";
-    public $reglasAhorro = [];
+    public $asientoNuevo = '';
+    public $asientoEdicion = '';
+    public $reglaEdicion;
     public $mostrarReglas = false;
 
 
@@ -74,7 +79,7 @@ class TipoAhorrosComponent extends Component
         $this->id_seleccionado = $id;
         $this->resetInput();
         if ($id > 0) {
-            $tipo = TipoAhorros::find($id);
+            $tipo = TipoAhorros::where('company_id', Auth::user()->company_id)->findOrFail($id);
             $this->programado = $tipo->programado;
             $this->descargo_creditos = $tipo->descargo_creditos;
             $this->cuenta_certificado = $tipo->cuenta_certificado;
@@ -97,23 +102,16 @@ class TipoAhorrosComponent extends Component
             $this->administrativo_procentaje = $tipo->administrativo_procentaje;
             $this->administrativo_valor = $tipo->administrativo_valor;
             $this->administrativo_fecha = $tipo->administrativo_fecha;
-            $reglasAhorro = TransaccionesCuentas::where('tipo_ahorro_id', $id)->get();
-            foreach ($reglasAhorro as $val) {
-                $banco =  Bancos::find($val->banco_id);
-                $val->banco_nombre = $banco ? $banco->nombre : 'No asignado';
-                $val->banco_numero = $banco ? $banco->numero_cuenta : 'No asignado';
-            }
-
-            $this->reglasAhorro = $reglasAhorro;
             $this->mostrarReglas = true;
         }
     }
 
     public function resetInput()
     {
+        $this->asientoNuevo = '';
+        $this->cancelarAsiento();
         $this->valor_periodico = 0;
         $this->mostrarReglas = false;
-        $this->reglasAhorro = [];
         $this->programado = 0;
         $this->descargo_creditos = 0;
         $this->cuenta_certificado = 0;
@@ -136,7 +134,6 @@ class TipoAhorrosComponent extends Component
         $this->administrativo_procentaje = 0;
         $this->administrativo_valor = 0;
         $this->administrativo_fecha =  "";
-        $this->reglasAhorro =  [];
 
         $this->resetErrorBag();
         $this->resetValidation();
@@ -357,7 +354,11 @@ class TipoAhorrosComponent extends Component
 
     public function borrarTipo($id)
     {
-        $tipo = TipoAhorros::find($id)->delete();
+        TipoAhorros::where('company_id', Auth::user()->company_id)->findOrFail($id)->delete();
+        if ($this->id_seleccionado == $id) {
+            $this->id_seleccionado = 0;
+            $this->resetInput();
+        }
     }
 
     public function cambioBloqueado($id)
@@ -374,6 +375,44 @@ class TipoAhorrosComponent extends Component
         $tipoAhorroDetalle->save();
     }
 
+    private function reglasEmpresa()
+    {
+        $tipo = TipoAhorros::where('company_id', Auth::user()->company_id)->findOrFail($this->id_seleccionado);
+        return TransaccionesCuentas::where('tipo_ahorro_id', $tipo->id);
+    }
+
+    private function validarAsiento($campo)
+    {
+        $this->validateOnly($campo, [
+            $campo => ['nullable', 'integer', Rule::exists('config_plan_header', 'id')
+                ->where('company_id', Auth::user()->company_id)->where('status', 1)],
+        ], [$campo . '.exists' => 'Seleccione una configuración activa de la empresa.']);
+        return $this->$campo ?: null;
+    }
+
+    public function editarAsiento($id)
+    {
+        $regla = $this->reglasEmpresa()->findOrFail($id);
+        $this->resetErrorBag('asientoEdicion');
+        $this->reglaEdicion = $regla->id;
+        $this->asientoEdicion = $regla->config_plan_header_id ?? '';
+    }
+
+    public function cancelarAsiento()
+    {
+        $this->reglaEdicion = null;
+        $this->asientoEdicion = '';
+        $this->resetErrorBag('asientoEdicion');
+    }
+
+    public function guardarAsiento()
+    {
+        $regla = $this->reglasEmpresa()->findOrFail($this->reglaEdicion);
+        $regla->config_plan_header_id = $this->validarAsiento('asientoEdicion');
+        $regla->save();
+        $this->cancelarAsiento();
+    }
+
     public function agregarReglaCuentaTransaacional()
     {
         $this->validate(
@@ -386,7 +425,7 @@ class TipoAhorrosComponent extends Component
                 "porcentaje_multa" => "required|numeric",
                 "valor_multa" => "required|numeric",
 
-                "banco_id" => "required|numeric",
+                "banco_id" => ['required', 'integer', Rule::exists('bancos', 'id')->where('company_id', Auth::user()->company_id)->where('status', 1)],
             ],
             [
                 'concepto.required' => 'Debe ingresar un concepto para la regla.',
@@ -402,7 +441,8 @@ class TipoAhorrosComponent extends Component
         );
 
 
-        $transaccion = new TransaccionesCuentas();
+        $transaccion = $this->reglasEmpresa()->make(['tipo_ahorro_id' => $this->id_seleccionado]);
+        $transaccion->config_plan_header_id = $this->validarAsiento('asientoNuevo');
         $transaccion->concepto = $this->concepto;
         $transaccion->dia_mes = $this->dia_mes;
         $transaccion->porcentaje_recaudacion = $this->porcentaje_recaudacion;
@@ -410,9 +450,9 @@ class TipoAhorrosComponent extends Component
         $transaccion->dias_multa = $this->dias_multa;
         $transaccion->porcentaje_multa = $this->porcentaje_multa;
         $transaccion->valor_multa = $this->valor_multa;
-        $transaccion->tipo_ahorro_id = $this->id_seleccionado;
         $transaccion->banco_id = $this->banco_id;
         $transaccion->save();
+        $this->asientoNuevo = '';
 
         $this->concepto = '';
         $this->dia_mes = '';
@@ -422,20 +462,14 @@ class TipoAhorrosComponent extends Component
         $this->porcentaje_multa = '';
         $this->valor_multa = '';
         $this->banco_id = '';
-        $reglasAhorro = TransaccionesCuentas::where('tipo_ahorro_id', $this->id_seleccionado)->get();
-        foreach ($reglasAhorro as $val) {
-            $banco =  Bancos::find($val->banco_id);
-            $val->banco_nombre = $banco ? $banco->nombre : 'No asignado';
-            $val->banco_numero = $banco ? $banco->numero_cuenta : 'No asignado';
-        }
-        $this->reglasAhorro =  $reglasAhorro;
     }
 
     public function eliminarFormaPagarLiquidar($id)
     {
         $existe = HistoricoTransaccional::where('transacciones_cuentas_id', $id)->count();
         if ($existe  == 0) {
-            $elimnado =  TransaccionesCuentas::find($id)->delete();
+            $this->reglasEmpresa()->findOrFail($id)->delete();
+            if ($id == $this->reglaEdicion) $this->cancelarAsiento();
         } else {
             $titulo = '<i class="fa fa-exclamation-circle" aria-hidden="true"></i><b>Esta regla no puede ser eliminada</b>';
             $mensaje = 'No se puede eliminar esta regla por que ya esta en uso';
@@ -447,13 +481,6 @@ class TipoAhorrosComponent extends Component
             return;
         }
 
-        $reglasAhorro = TransaccionesCuentas::where('tipo_ahorro_id', $this->id_seleccionado)->get();
-        foreach ($reglasAhorro as $val) {
-            $banco =  Bancos::find($val->banco_id);
-            $val->banco_nombre = $banco ? $banco->nombre : 'No asignado';
-            $val->banco_numero = $banco ? $banco->numero_cuenta : 'No asignado';
-        }
-        $this->reglasAhorro =  $reglasAhorro;
     }
 
 
@@ -462,7 +489,27 @@ class TipoAhorrosComponent extends Component
         $tipos = TipoAhorros::where('company_id', Auth::user()->company_id)->where('name', 'like', '%' . trim($this->search) . '%')->when(in_array($this->estado, ['0', '1'], true), function ($query) { $query->where('status', $this->estado); })->orderBy('name')->orderBy('id')->paginate(10);
         $detalle = TipoAhorrosDetalle::where('company_id', Auth::user()->company_id)->where('tipo_ahorros_id', $this->id_seleccionado)->get();
         $detalleProgramado = TipoAhorrosProgramadosDetalle::where('company_id', Auth::user()->company_id)->where('tipo_ahorros_id', $this->id_seleccionado)->get();
-        $bancos = Bancos::where('tipo_cuenta_id', '>', 0)->where('numero_cuenta', '!=', '')->where('status', true)->get();
-        return view('livewire.tipo-ahorros.tipo-ahorros-component', compact('tipos', 'detalle', 'detalleProgramado', 'bancos'));
+        $empresa = Auth::user()->company_id;
+        $bancos = Bancos::where('company_id', $empresa)->where('tipo_cuenta_id', '>', 0)->where('numero_cuenta', '!=', '')->where('status', true)->get();
+        $reglas = $asientos = $lineas = collect();
+        if ($this->mostrarReglas && $this->id_seleccionado) {
+            $reglas = $this->reglasEmpresa()->with(['banco' => function ($q) use ($empresa) {
+                $q->where('company_id', $empresa);
+            }])->orderBy('id')->get();
+            $asientos = ConfigPlanHeader::where('company_id', $empresa)->where('status', true)
+                ->with(['typeTransaction', 'concepto', 'operacionesDescargoBovedas'])->orderBy('id')->get()
+                ->mapWithKeys(function ($cabecera) {
+                    $nombre = $cabecera->typeTransaction->name ?? $cabecera->operacionesDescargoBovedas->nombre ?? 'Asiento';
+                    return [$cabecera->id => '#' . $cabecera->id . ' · ' . $nombre . ' · ' . ($cabecera->concepto->nombre ?? 'Sin concepto')];
+                });
+            $seleccion = $asientos->keys()->intersect([$this->asientoNuevo, $this->asientoEdicion]);
+            if ($seleccion->isNotEmpty()) {
+                $lineas = ConfigPlanDetalle::where('company_id', $empresa)->where('status', true)
+                    ->whereIn('config_plan_header_id', $seleccion)->with(['planCuentas' => function ($q) use ($empresa) {
+                        $q->where('company_id', $empresa);
+                    }])->orderByDesc('debe_haber')->get()->groupBy('config_plan_header_id');
+            }
+        }
+        return view('livewire.tipo-ahorros.tipo-ahorros-component', compact('tipos', 'detalle', 'detalleProgramado', 'bancos', 'reglas', 'asientos', 'lineas'));
     }
 }
