@@ -99,7 +99,24 @@ class CustomerMovimiento extends Model
         parent::boot();
 
         self::creating(function ($model) {
-            // ... code here
+            if (!$model->customer_tipo_ahorro_id || $model->config_plan_regla_id || $model->credit_folder_header_id) {
+                return;
+            }
+            $codigo = TypeTransaction::where('company_id', $model->company_id)
+                ->where('id', $model->type_transaction_id)->value('name_corto');
+            if (in_array($codigo, ['IN', 'SOL', 'DCD', 'DNC', 'SE', 'SC', 'APS', 'DFJ'], true)) {
+                $campo = 'config_plan_deposito_id';
+            } elseif (in_array($codigo, ['EG', 'DND'], true)) {
+                $campo = 'config_plan_retiro_id';
+            } else {
+                return;
+            }
+            $config = CustomerTipoAhorros::join('tipo_ahorros as tipo', 'tipo.id', '=', 'customer_tipo_ahorros.tipo_ahorros_id')
+                ->where('customer_tipo_ahorros.company_id', $model->company_id)
+                ->where('customer_tipo_ahorros.customer_id', $model->customer_id)
+                ->where('customer_tipo_ahorros.id', $model->customer_tipo_ahorro_id)
+                ->where('tipo.company_id', $model->company_id)->value('tipo.' . $campo);
+            if ($config) $model->config_plan_ahorro_id = $config;
         });
 
         self::created(function ($model) {
@@ -111,6 +128,11 @@ class CustomerMovimiento extends Model
         });
 
         self::updated(function ($model) {
+            if ($model->wasChanged('status') && !self::estaActivoParaContabilidad($model) && $model->config_plan_ahorro_id) {
+                AsientosHeader::where('company_id', $model->company_id)->where('customer_movimiento_id', $model->id)
+                    ->where('status', true)->update(['status' => false]);
+                return;
+            }
             if (
                 self::estaActivoParaContabilidad($model)
                 && ($model->wasChanged('type_transaction_id') || $model->wasChanged('valor_movimiento') || $model->wasChanged('banco_id'))

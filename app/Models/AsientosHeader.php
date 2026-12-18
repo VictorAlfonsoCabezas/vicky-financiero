@@ -22,6 +22,7 @@ class AsientosHeader extends Model
         'descripcion',
         'observacion',
         'customer_movimiento_id',
+        'adicional_ahorro',
         'gasto_id',
         'descargo_bovedas_header_id',
         'status',
@@ -115,9 +116,86 @@ class AsientosHeader extends Model
 
         $resultado = self::recalcularAsientosConfigurados($id, $table, $general, $typeTransaction);
         if (in_array($resultado['code'] ?? null, ['201', '202', '204', '500'], true)) {
-            return self::crearAsientoPendiente($id, $table, $resultado['msg'], $general);
+            $resultado = self::crearAsientoPendiente($id, $table, $resultado['msg'], $general);
+        }
+        if (!$general && $table === 'customer_movimientos' && $origen->config_plan_ahorro_id) {
+            $aviso = self::contabilizarAdicionalAhorro($origen);
+            if ($aviso) return $aviso;
         }
         return $resultado;
+    }
+
+    private static function registrarImporteAhorro($asientosHeader, $movimientos, $configDetalle)
+    {
+        $lineas = [];
+        foreach ($configDetalle as $detalle) {
+            if ($detalle->tabla || !in_array($detalle->campo_foraneo, [null, '', 'valor', 'valor_movimiento'], true)) {
+                return ['code' => '204', 'msg' => 'La configuración debe usar el importe del movimiento.'];
+            }
+            $plan = PlanCuentas::where('company_id', $movimientos->company_id)->where('status', true)
+                ->find($detalle->plan_cuentas_id);
+            if (!$plan) {
+                return ['code' => '204', 'msg' => 'La configuración contiene una cuenta contable inexistente o inactiva.'];
+            }
+            if (($plan->banco_id && $plan->banco_id != $movimientos->banco_id)
+                || ($movimientos->banco_id && self::esCuentaCaja($plan))) {
+                continue;
+            }
+            $lado = (int) $detalle->debe_haber;
+            if (isset($lineas[$lado])) {
+                return ['code' => '204', 'msg' => 'Hay varias cuentas aplicables al mismo lado del asiento.'];
+            }
+            $lineas[$lado] = $plan->id;
+        }
+        if (!isset($lineas[0], $lineas[1]) || $lineas[0] == $lineas[1]) {
+            return ['code' => '204', 'msg' => 'Revise el Debe, el Haber y el banco del movimiento.'];
+        }
+        DB::transaction(function () use ($asientosHeader, $movimientos, $lineas) {
+            $asientosHeader->detalles()->delete();
+            foreach ($lineas as $lado => $planId) {
+                AsientosDetalle::create([
+                    'company_id' => $movimientos->company_id,
+                    'asientos_header_id' => $asientosHeader->id,
+                    'plan_cuentas_id' => $planId,
+                    'valor' => $movimientos->valor_movimiento,
+                    'sedes_centro_costos_id' => self::buscarSedesCentroCostos($movimientos->user_created_id),
+                    'debe_haber' => $lado,
+                    'fecha_contable' => $asientosHeader->fecha_contable,
+                    'fecha_creacion' => now(),
+                    'user_created' => $movimientos->user_created_id,
+                    'observacion' => $movimientos->observation,
+                    'status' => true,
+                ]);
+            }
+        });
+    }
+
+    private static function contabilizarAdicionalAhorro(CustomerMovimiento $movimiento)
+    {
+        return DB::transaction(function () use ($movimiento) {
+            $empresa = $movimiento->company_id;
+            $config = ConfigPlanHeader::where('company_id', $empresa)->where('status', true)
+                ->find($movimiento->config_plan_ahorro_id);
+            $asiento = self::firstOrNew([
+                'company_id' => $empresa, 'customer_movimiento_id' => $movimiento->id, 'adicional_ahorro' => true,
+            ]);
+            $asiento->manual = false;
+            $asiento->status = true;
+            $asiento->fecha_creacion = $asiento->fecha_creacion ?: now();
+            $asiento->fecha_contable = $movimiento->date_created . ' ' . $movimiento->hour_created;
+            $asiento->user_created = $movimiento->user_created_id;
+            $asiento->descripcion = 'ASIENTO ADICIONAL DE AHORRO - ' . ($movimiento->type_transaction_action === 'R' ? 'RETIRO' : 'DEPÓSITO');
+            if (!$config) {
+                return self::advertirRevision($asiento, 'Configuración adicional de ahorro ausente o inactiva.');
+            }
+            $asiento->config_plan_header_id = $config->id;
+            $asiento->concepto_id = $config->concepto_id;
+            $asiento->save();
+            $detalles = $config->detalles()->where('company_id', $empresa)->where('status', true)->get();
+            $error = self::registrarImporteAhorro($asiento, $movimiento, $detalles);
+            if ($error) return self::advertirRevision($asiento, $error['msg']);
+            if (!self::estaCuadrado($asiento->id)) return self::advertirDescuadre($asiento);
+        });
     }
 
     private static function contabilizarAcreditacionEncaje(CustomerMovimiento $movimiento): array
@@ -354,6 +432,7 @@ class AsientosHeader extends Model
                         }
 
                         $queryAsientoHeader = AsientosHeader::where('company_id', Auth::user()->company_id)
+                            ->whereNull('adicional_ahorro')
                             ->where('status', true);
 
                         if ($agruparPagoCredito && $movimientosPagoCreditoIds->isNotEmpty()) {
@@ -368,6 +447,7 @@ class AsientosHeader extends Model
                             $asientosHeader = self::where('company_id', Auth::user()->company_id)->findOrFail($id);
                         } elseif ($existeAsientoHeader) {
                             $queryAsientoHeader = AsientosHeader::where('company_id', Auth::user()->company_id)
+                                ->whereNull('adicional_ahorro')
                                 ->where('status', true);
 
                             if ($agruparPagoCredito && $movimientosPagoCreditoIds->isNotEmpty()) {
@@ -443,46 +523,8 @@ class AsientosHeader extends Model
 
                 switch ($configRegla ? 'REGLA_AHORRO' : $transaction->name_corto) {
                     case 'REGLA_AHORRO':
-                        $lineas = [];
-                        foreach ($configDetalle as $detalle) {
-                            if ($detalle->tabla || !in_array($detalle->campo_foraneo, [null, '', 'valor', 'valor_movimiento'], true)) {
-                                return ['code' => '204', 'msg' => 'La configuración de la regla debe usar el importe del retiro.'];
-                            }
-                            $plan = PlanCuentas::where('company_id', $company->id)->where('status', true)
-                                ->find($detalle->plan_cuentas_id);
-                            if (!$plan) {
-                                return ['code' => '204', 'msg' => 'La regla contiene una cuenta contable inexistente o inactiva.'];
-                            }
-                            if ($plan->banco_id && $plan->banco_id != $movimientos->banco_id) {
-                                continue;
-                            }
-                            $lado = (int) $detalle->debe_haber;
-                            if (isset($lineas[$lado])) {
-                                return ['code' => '204', 'msg' => 'Hay varias cuentas aplicables al mismo lado del asiento de la regla.'];
-                            }
-                            $lineas[$lado] = $plan->id;
-                        }
-                        if (!isset($lineas[0], $lineas[1]) || $lineas[0] == $lineas[1]) {
-                            return ['code' => '204', 'msg' => 'Revise el Debe, el Haber y el banco de la regla.'];
-                        }
-                        DB::transaction(function () use ($asientosHeader, $movimientos, $lineas) {
-                            $asientosHeader->detalles()->delete();
-                            foreach ($lineas as $lado => $planId) {
-                                AsientosDetalle::create([
-                                    'company_id' => $movimientos->company_id,
-                                    'asientos_header_id' => $asientosHeader->id,
-                                    'plan_cuentas_id' => $planId,
-                                    'valor' => $movimientos->valor_movimiento,
-                                    'sedes_centro_costos_id' => self::buscarSedesCentroCostos($movimientos->user_created_id),
-                                    'debe_haber' => $lado,
-                                    'fecha_contable' => $asientosHeader->fecha_contable,
-                                    'fecha_creacion' => now(),
-                                    'user_created' => $movimientos->user_created_id,
-                                    'observacion' => $movimientos->observation,
-                                    'status' => true,
-                                ]);
-                            }
-                        });
+                        $error = self::registrarImporteAhorro($asientosHeader, $movimientos, $configDetalle);
+                        if ($error) return $error;
                         break;
                     case 'GAS': //GASTOS DE CAJA
                         AsientosDetalle::where('company_id', Auth::user()->company_id)->where('asientos_header_id', $asientosHeader->id)->delete();
@@ -1158,7 +1200,14 @@ class AsientosHeader extends Model
         $company = Company::find(Auth::user()->company_id);
         switch ($table) {
             case 'customer_movimientos':
-                $asientosHeader = AsientosHeader::where('customer_movimiento_id', $id)->first();
+                $cabeceras = self::where('company_id', Auth::user()->company_id)->where('customer_movimiento_id', $id)->get();
+                foreach ($cabeceras as $cabecera) {
+                    if ($company && $company->puedeContabilizar($cabecera->fecha_contable)) {
+                        $cabecera->detalles()->delete();
+                        $cabecera->delete();
+                    }
+                }
+                return true;
                 break;
             case 'gastos':
                 $asientosHeader = AsientosHeader::where('gasto_id', $id)->first();
@@ -1211,7 +1260,7 @@ class AsientosHeader extends Model
             $campos = ['customer_movimientos' => 'customer_movimiento_id',
                 'gastos' => 'gasto_id', 'descargo_bovedas_header' => 'descargo_bovedas_header_id'];
             $origen = $modelos[$table]::where('company_id', $companyId)->findOrFail($id);
-            $asiento = self::firstOrNew(['company_id' => $companyId, $campos[$table] => $id, 'status' => true]);
+            $asiento = self::whereNull('adicional_ahorro')->firstOrNew(['company_id' => $companyId, $campos[$table] => $id, 'status' => true]);
             if (!$asiento->exists) {
                 $asiento->manual = false;
                 $asiento->fecha_contable = $table === 'customer_movimientos'

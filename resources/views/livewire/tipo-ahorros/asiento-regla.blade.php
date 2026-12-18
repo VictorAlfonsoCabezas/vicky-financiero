@@ -1,4 +1,4 @@
-<label for="{{ $campo }}" class="form-label">Configuración de asiento contable (opcional)</label>
+<label for="{{ $campo }}" class="form-label">{{ $etiqueta ?? 'Configuración de asiento contable' }} (opcional)</label>
 <select class="form-select form-select-sm" id="{{ $campo }}" wire:model="{{ $campo }}">
     <option value="">Sin vincular</option>
     @if ($seleccion && !$asientos->has($seleccion))

@@ -33,6 +33,7 @@ class CustomerMovimientoAprobacionTest extends TestCase
                 $t->increments('id');
                 if ($model instanceof TipoAhorros) $t->boolean('cuenta_transaccional')->default(false);
                 if ($model instanceof CustomerMovimiento) $t->integer('config_plan_regla_id')->nullable();
+                if ($model instanceof CustomerMovimiento) $t->integer('config_plan_ahorro_id')->nullable();
                 if ($model instanceof CustomerMovimientoSolicitud) $t->text('reglas_aprobacion')->nullable();
                 foreach (array_unique($model->getFillable()) as $field) {
                     if ($field === 'id') continue;
@@ -156,6 +157,54 @@ class CustomerMovimientoAprobacionTest extends TestCase
         $this->confirmarReglas($solicitud, [41 => true])->assertHasNoErrors();
         $this->assertEquals([40, 60, 1, 1, 3], CustomerMovimiento::orderBy('id')->pluck('valor_movimiento')->all());
         $this->assertCount(2, json_decode($solicitud->fresh()->reglas_aprobacion, true)['depositos']);
+    }
+
+    public function testAdicionalAhorroConservaPlantillaYExcluyeDebitosDeReglas()
+    {
+        $this->prepararReglas();
+        DB::table('tipo_ahorros')->update(['config_plan_deposito_id' => 39, 'config_plan_retiro_id' => 40]);
+        $this->confirmarReglas($this->requestRow(), [41 => false])->assertHasNoErrors();
+        $deposito = CustomerMovimiento::orderBy('id')->firstOrFail();
+        $this->assertEquals(3, CustomerMovimiento::count());
+        $this->assertEquals(3, CartolaDetail::count());
+        $this->assertEquals(3, CustomerHistorial::count());
+        $this->assertEquals(1, AsientosHeader::where('adicional_ahorro', 1)->count());
+        $adicional = AsientosHeader::where('adicional_ahorro', 1)->firstOrFail();
+        $this->assertEquals(39, $adicional->config_plan_header_id);
+        $this->assertEquals([100, 100], $adicional->detalles()->pluck('valor')->all());
+        DB::table('tipo_ahorros')->update(['config_plan_deposito_id' => 41]);
+        AsientosHeader::recalcularAsientos($deposito->id);
+        $this->assertEquals([1, 39], AsientosHeader::where('customer_movimiento_id', $deposito->id)
+            ->orderBy('id')->pluck('config_plan_header_id')->all());
+        $this->assertEquals(2, $adicional->detalles()->count());
+        $deposito->delete();
+        $this->assertEquals(0, AsientosHeader::where('customer_movimiento_id', $deposito->id)->count());
+        $this->assertEquals(0, $adicional->detalles()->count());
+    }
+
+    public function testRetiroAdicionalSeleccionaBancoYSeAnulaConElMovimiento()
+    {
+        $this->prepararReglas();
+        DB::table('tipo_ahorros')->update(['config_plan_retiro_id' => 40]);
+        TypeTransaction::create(['id' => 5, 'company_id' => 10, 'name_corto' => 'EG', 'name' => 'Retiro', 'action' => 'R']);
+        ConfigPlanHeader::where('id', 39)->update(['type_transaction_id' => 5]);
+        PlanCuentas::where('id', 2)->update(['codigo' => '1.1.01.05.01']);
+        foreach ([3, 4] as $banco) {
+            PlanCuentas::create(['id' => $banco, 'company_id' => 10, 'codigo' => "1.1.03.$banco", 'banco_id' => $banco]);
+            ConfigPlanDetalle::create(['company_id' => 10, 'config_plan_header_id' => 40,
+                'plan_cuentas_id' => $banco, 'debe_haber' => 0, 'campo_foraneo' => 'valor_movimiento']);
+        }
+        $retiro = CustomerMovimiento::create(['company_id' => 10, 'customer_id' => 1, 'customer_tipo_ahorro_id' => 1,
+            'type_transaction_id' => 5, 'type_transaction_action' => 'R', 'type_transaction_name' => 'Retiro',
+            'valor_movimiento' => 25, 'date_created' => date('Y-m-d'), 'hour_created' => '10:00:00',
+            'banco_id' => 4, 'status' => true, 'user_created_id' => 1]);
+        $adicional = AsientosHeader::where('adicional_ahorro', 1)->firstOrFail();
+        $this->assertEquals(40, $adicional->config_plan_header_id);
+        $this->assertEquals([1, 4], $adicional->detalles()->pluck('plan_cuentas_id')->all());
+        $this->assertEquals([25, 25], $adicional->detalles()->pluck('valor')->all());
+        $this->assertEquals(2, AsientosHeader::count());
+        $retiro->update(['status' => false]);
+        $this->assertEquals(0, AsientosHeader::where('status', true)->count());
     }
 
     public function testApprovalCreatesConsistentRecordsAndCannotBeRepeated()

@@ -10,6 +10,8 @@ class TipoAhorros extends Model
     protected $fillable = [
         'id',
         'company_id',
+        'config_plan_deposito_id',
+        'config_plan_retiro_id',
         'descargo_creditos',
         'valor_periodico',
         'programado',

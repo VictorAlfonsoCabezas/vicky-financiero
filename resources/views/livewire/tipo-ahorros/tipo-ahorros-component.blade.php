@@ -191,6 +191,18 @@
                             </div>
                         </div>
                         <hr>
+                        <fieldset class="border rounded p-3 my-3">
+                            <legend class="float-none w-auto px-2 fs-6 fw-bold">Asientos adicionales</legend>
+                            <p class="text-muted mb-2">Cada configuración genera un segundo asiento por el importe total de los nuevos movimientos. No afecta el saldo ni la cartola. Los débitos por reglas quedan excluidos.</p>
+                            <div class="row g-3">
+                                <div class="col-md-6">
+                                    @include('livewire.tipo-ahorros.asiento-regla', ['campo' => 'asientoDeposito', 'seleccion' => $asientoDeposito, 'etiqueta' => 'Depósitos'])
+                                </div>
+                                <div class="col-md-6">
+                                    @include('livewire.tipo-ahorros.asiento-regla', ['campo' => 'asientoRetiro', 'seleccion' => $asientoRetiro, 'etiqueta' => 'Retiros'])
+                                </div>
+                            </div>
+                        </fieldset>
                         @if ($this->mostrarReglas)
                         <div class="row">
                             <div class="col-12 col-md-3">

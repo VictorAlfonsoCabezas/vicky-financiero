@@ -91,7 +91,12 @@
                     <tr wire:key="modulo-{{ $mod->origen }}-{{ $mod->id ?? 'general' }}-{{ $mod->asiento_header_id ?? 'sin' }}" class="{{ $pendiente ? 'modulos-pendiente' : '' }}">
                         <td><span class="fw-bold">{{ $mod->origen === 'GENERAL' ? 'Asiento' : 'Movimiento' }} #{{ $mod->id ?? $mod->asiento_header_id }}</span><small class="d-block text-muted">{{ $mod->date_created }} <span class="text-nowrap">{{ $mod->hour_created }}</span></small></td>
                         <td><span class="fw-semibold">{{ $mod->customer_name ?: 'Sin cliente asociado' }}</span><small class="d-block text-muted">{{ $mod->customer_ruc ?: '—' }}</small></td>
-                        <td><span class="badge bg-light text-dark border">{{ $mod->type_transaction_name ?: 'Sin módulo' }}</span></td>
+                        <td>
+                            <span class="badge bg-light text-dark border">{{ $mod->type_transaction_name ?: 'Sin módulo' }}</span>
+                            @if ($mod->origen === 'ADICIONAL')
+                                <span class="badge bg-primary">Adicional de ahorro</span>
+                            @endif
+                        </td>
                         <td class="text-end text-nowrap fw-semibold">$ {{ number_format($mod->valor_movimiento ?? 0, 2) }}</td>
                         <td>
                             <span class="badge {{ $pendiente ? 'bg-danger' : ($mod->estado_contable === 'cuadrado' ? 'bg-success' : 'bg-secondary') }}"><i class="fa {{ $pendiente ? 'fa-exclamation-circle' : ($mod->estado_contable === 'cuadrado' ? 'fa-check-circle' : 'fa-file-alt') }} me-1"></i>{{ $pendiente ? 'Pendiente de revisión' : ($mod->estado_contable === 'cuadrado' ? 'Cuadrado' : 'Sin asiento') }}</span>

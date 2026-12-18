@@ -365,7 +365,7 @@ class TodosModulosComponent extends Component
             'asientos_header.descripcion as asiento_descripcion',
             DB::raw($sumDebe . ' as suma_debe'),
             DB::raw($sumHaber . ' as suma_haber'),
-            DB::raw("'MODULO' as origen"),
+            DB::raw("CASE WHEN asientos_header.adicional_ahorro = 1 THEN 'ADICIONAL' ELSE 'MODULO' END as origen"),
             'customer_movimientos.type_transaction_id'
         )->leftJoin('asientos_header', function ($join) use ($companyId) {
             $join->on('customer_movimientos.id', '=', 'asientos_header.customer_movimiento_id')

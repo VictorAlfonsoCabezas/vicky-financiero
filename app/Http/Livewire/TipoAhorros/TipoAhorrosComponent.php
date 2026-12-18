@@ -69,6 +69,8 @@ class TipoAhorrosComponent extends Component
     public $tipo_ahorro_id = "";
     public $banco_id = "";
     public $asientoNuevo = '';
+    public $asientoDeposito = '';
+    public $asientoRetiro = '';
     public $asientoEdicion = '';
     public $reglaEdicion;
     public $mostrarReglas = false;
@@ -81,6 +83,8 @@ class TipoAhorrosComponent extends Component
         if ($id > 0) {
             $tipo = TipoAhorros::where('company_id', Auth::user()->company_id)->findOrFail($id);
             $this->programado = $tipo->programado;
+            $this->asientoDeposito = $tipo->config_plan_deposito_id ?? '';
+            $this->asientoRetiro = $tipo->config_plan_retiro_id ?? '';
             $this->descargo_creditos = $tipo->descargo_creditos;
             $this->cuenta_certificado = $tipo->cuenta_certificado;
             $this->cuenta_certificado_valor_max = $tipo->cuenta_certificado_valor_max;
@@ -109,6 +113,8 @@ class TipoAhorrosComponent extends Component
     public function resetInput()
     {
         $this->asientoNuevo = '';
+        $this->asientoDeposito = '';
+        $this->asientoRetiro = '';
         $this->cancelarAsiento();
         $this->valor_periodico = 0;
         $this->mostrarReglas = false;
@@ -210,11 +216,13 @@ class TipoAhorrosComponent extends Component
         ]);
 
         if ($this->id_seleccionado > 0) {
-            $tipo = TipoAhorros::find($this->id_seleccionado);
+            $tipo = TipoAhorros::where('company_id', Auth::user()->company_id)->findOrFail($this->id_seleccionado);
         } else {
             $tipo = new TipoAhorros();
         }
         $tipo->company_id = Auth::user()->company_id;
+        $tipo->config_plan_deposito_id = $this->validarAsiento('asientoDeposito');
+        $tipo->config_plan_retiro_id = $this->validarAsiento('asientoRetiro');
         $tipo->programado = $this->programado;
         $tipo->descargo_creditos = $this->descargo_creditos;
         $tipo->cuenta_certificado = $this->cuenta_certificado;
@@ -496,19 +504,19 @@ class TipoAhorrosComponent extends Component
             $reglas = $this->reglasEmpresa()->with(['banco' => function ($q) use ($empresa) {
                 $q->where('company_id', $empresa);
             }])->orderBy('id')->get();
-            $asientos = ConfigPlanHeader::where('company_id', $empresa)->where('status', true)
-                ->with(['typeTransaction', 'concepto', 'operacionesDescargoBovedas'])->orderBy('id')->get()
-                ->mapWithKeys(function ($cabecera) {
-                    $nombre = $cabecera->typeTransaction->name ?? $cabecera->operacionesDescargoBovedas->nombre ?? 'Asiento';
-                    return [$cabecera->id => '#' . $cabecera->id . ' · ' . $nombre . ' · ' . ($cabecera->concepto->nombre ?? 'Sin concepto')];
-                });
-            $seleccion = $asientos->keys()->intersect([$this->asientoNuevo, $this->asientoEdicion]);
-            if ($seleccion->isNotEmpty()) {
-                $lineas = ConfigPlanDetalle::where('company_id', $empresa)->where('status', true)
-                    ->whereIn('config_plan_header_id', $seleccion)->with(['planCuentas' => function ($q) use ($empresa) {
-                        $q->where('company_id', $empresa);
-                    }])->orderByDesc('debe_haber')->get()->groupBy('config_plan_header_id');
-            }
+        }
+        $asientos = ConfigPlanHeader::where('company_id', $empresa)->where('status', true)
+            ->with(['typeTransaction', 'concepto', 'operacionesDescargoBovedas'])->orderBy('id')->get()
+            ->mapWithKeys(function ($cabecera) {
+                $nombre = $cabecera->typeTransaction->name ?? $cabecera->operacionesDescargoBovedas->nombre ?? 'Asiento';
+                return [$cabecera->id => '#' . $cabecera->id . ' · ' . $nombre . ' · ' . ($cabecera->concepto->nombre ?? 'Sin concepto')];
+            });
+        $seleccion = $asientos->keys()->intersect([$this->asientoNuevo, $this->asientoEdicion, $this->asientoDeposito, $this->asientoRetiro]);
+        if ($seleccion->isNotEmpty()) {
+            $lineas = ConfigPlanDetalle::where('company_id', $empresa)->where('status', true)
+                ->whereIn('config_plan_header_id', $seleccion)->with(['planCuentas' => function ($q) use ($empresa) {
+                    $q->where('company_id', $empresa);
+                }])->orderByDesc('debe_haber')->get()->groupBy('config_plan_header_id');
         }
         return view('livewire.tipo-ahorros.tipo-ahorros-component', compact('tipos', 'detalle', 'detalleProgramado', 'bancos', 'reglas', 'asientos', 'lineas'));
     }
