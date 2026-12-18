@@ -86,6 +86,13 @@ class PlanCuentasComponent extends Component
         foreach (['tiempo_inicio', 'tiempo_fin', 'banco_id', 'accion_cuenta'] as $campo) {
             if ($this->$campo === '') $this->$campo = null;
         }
+        if ($this->banco_id && strpos($this->codigo, '1.1.03.') === 0
+            && PlanCuentas::where('company_id', Auth::user()->company_id)->bancarias()
+                ->where('banco_id', $this->banco_id)->where('id', '!=', $this->id_seleccionado)->exists()) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'banco_id' => 'El banco ya tiene una cuenta bancaria vinculada. Cambie la asociación desde Bancos.',
+            ]);
+        }
     }
 
     public function verPlan($id)

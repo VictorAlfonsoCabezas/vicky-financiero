@@ -17,7 +17,7 @@ class AsientosDescuadradosTest extends TestCase
 {
     public function testEntregaConEncajeEnCuentaAcreditaElValorRetenidoUnaVezPorCredito()
     {
-        foreach ([CartolaDetail::class, CartolaHeader::class, CreditFolderAudit::class, CustomerTipoAhorros::class, FormasPago::class, TipoAhorros::class] as $class) {
+        foreach ([\App\Models\Bancos::class, CartolaDetail::class, CartolaHeader::class, CreditFolderAudit::class, CustomerTipoAhorros::class, FormasPago::class, TipoAhorros::class] as $class) {
             $model = new $class;
             Schema::create($model->getTable(), function (Blueprint $table) use ($model) {
                 $table->increments('id');
@@ -34,7 +34,17 @@ class AsientosDescuadradosTest extends TestCase
         $tipoDescargo = TipoAhorros::create(['company_id' => 10, 'descargo_creditos' => 1, 'status' => 1]);
         $descargo = CustomerTipoAhorros::create(['company_id' => 10, 'customer_id' => $cliente->id,
             'tipo_ahorros_id' => $tipoDescargo->id, 'codigo' => '0000000001', 'status' => 1]);
-        PlanCuentas::where('id', 2)->update(['banco_id' => 4, 'codigo' => '1.1.03.01', 'status' => 1]);
+        Conceptos::create(['id' => 1, 'company_id' => 10, 'nombre' => 'DIARIO']);
+        Conceptos::create(['id' => 2, 'company_id' => 10, 'nombre' => 'EGRESO']);
+        \App\Models\Bancos::create(['id' => 4, 'company_id' => 10, 'status' => 1]);
+        PlanCuentas::where('id', 1)->update(['codigo' => '1.4.02.25', 'prestamo' => 1, 'tiempo_inicio' => 361, 'status' => 1]);
+        PlanCuentas::where('id', 2)->update(['banco_id' => 4, 'codigo' => '1.1.03.01', 'prestamo' => 1, 'status' => 1]);
+        $otroBanco = PlanCuentas::create(['company_id' => 10, 'banco_id' => 5, 'codigo' => '1.1.03.02', 'prestamo' => 1, 'status' => 1]);
+        $enc = ConfigPlanHeader::create(['company_id' => 10, 'type_transaction_id' => 1, 'concepto_id' => 2, 'status' => 1]);
+        foreach ([1, 2, $otroBanco->id] as $plan) {
+            ConfigPlanDetalle::create(['company_id' => 10, 'config_plan_header_id' => $enc->id,
+                'plan_cuentas_id' => $plan, 'debe_haber' => $plan === 1 ? 1 : 0, 'status' => 1]);
+        }
         $pasivo = PlanCuentas::create(['company_id' => 10, 'codigo' => '2.1.01', 'status' => 1]);
         TypeTransaction::create(['id' => 1, 'company_id' => 10, 'name_corto' => 'ENC', 'action' => 'R', 'afecta' => 'E', 'status' => 1]);
         TypeTransaction::create(['id' => 2, 'company_id' => 10, 'name_corto' => 'SE', 'status' => 1]);
@@ -44,7 +54,7 @@ class AsientosDescuadradosTest extends TestCase
             'plan_cuentas_id' => $pasivo->id, 'debe_haber' => 0, 'status' => 1]);
 
         $datosCredito = ['company_id' => 10, 'customer_id' => $cliente->id, 'tipo_prestamo' => $prestamo->id,
-            'status' => 'APROBADO', 'valor_solicitado' => 500, 'encaje' => 1,
+            'status' => 'APROBADO', 'valor_solicitado' => 500, 'encaje' => 1, 'tipo_pago' => 'MENSUAL', 'cuotas_pagar' => 18,
             'encaje_credito_cuenta' => 'CUENTA', 'encaje_valor' => 80, 'cuenta_contable_id' => 1];
         $credito = CreditFolderHeader::create($datosCredito + ['code' => 'CR-01']);
         $componente = new class extends CreditosComponet {
@@ -72,8 +82,24 @@ class AsientosDescuadradosTest extends TestCase
         $this->assertSame(0, CustomerTipoAhorros::where('tipo_ahorros_id', $encaje->id)->count());
         DB::unprepared('DROP TRIGGER rechazar_cartola');
 
+        $duplicado = ConfigPlanDetalle::create(['company_id' => 10, 'config_plan_header_id' => $enc->id,
+            'plan_cuentas_id' => 2, 'debe_haber' => 0, 'status' => 1]);
+        $componente->entregarDinero();
+        $this->assertSame('APROBADO', $credito->fresh()->status);
+        $this->assertSame(0, CustomerMovimiento::count());
+        $this->assertSame(0, AsientosHeader::count());
+        $this->assertEmpty(request()->attributes->get('asientos_descuadrados'));
+        $duplicado->delete();
+
         $componente->entregarDinero();
         $this->assertSame('ENTREGADO', $credito->fresh()->status);
+        $entrega = CustomerMovimiento::where('type_transaction_id', 1)->firstOrFail();
+        $asientoEntrega = AsientosHeader::where('customer_movimiento_id', $entrega->id)->firstOrFail();
+        foreach ([false, true] as $recalcular) {
+            if ($recalcular) AsientosHeader::recalcularAsientos($entrega->id);
+            $this->assertTrue(AsientosHeader::estaCuadrado($asientoEntrega->id));
+            $this->assertEquals([1, 2], $asientoEntrega->detalles()->pluck('plan_cuentas_id')->all());
+        }
         $cuenta = CustomerTipoAhorros::where('tipo_ahorros_id', $encaje->id)->firstOrFail();
         $this->assertEquals($cliente->id, $cuenta->customer_id);
         $this->assertSame('0000000002', $cuenta->codigo);

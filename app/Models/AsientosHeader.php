@@ -268,8 +268,11 @@ class AsientosHeader extends Model
             $queryHeader = ConfigPlanHeader::where('company_id', Auth::user()->company_id)
                 ->where('type_transaction_id', $transaction->id)
                 ->where('status', true);
-            if ($transaction->name_corto === 'EUS') {
+            if (in_array($transaction->name_corto, ['EUS', 'ENC'], true)) {
                 $queryHeader->where('concepto_id', $idEgreso);
+            }
+            if (!$general && $transaction->name_corto === 'ENC' && $queryHeader->count() > 1) {
+                return ['code' => '204', 'msg' => 'Existe más de una configuración activa de egreso ENC.'];
             }
             $configHeader = $queryHeader->first();
 
@@ -515,102 +518,80 @@ class AsientosHeader extends Model
                             }
                         }
                         break;
-                    case 'ENC': //ENTREGA DE CREDITO
-                        $prestamo = CreditFolderHeader::find($movimientos->credit_folder_header_id);
-                        AsientosDetalle::where('company_id', Auth::user()->company_id)
-                            ->where('asientos_header_id', $asientosHeader->id)
-                            ->delete();
-                        if (!$prestamo) {
-
-                            return [
-                                'code' => '204',
-                                'msg' => 'No se genero el asiento: la entrega de credito no tiene cabecera de credito asociada.'
-                            ];
+                    case 'ENC':
+                        $companyId = Auth::user()->company_id;
+                        $prestamo = CreditFolderHeader::where('company_id', $companyId)
+                            ->find($movimientos->credit_folder_header_id);
+                        if (!$prestamo || $prestamo->tipo_pago !== 'MENSUAL' || $prestamo->cuotas_pagar <= 0) {
+                            return ['code' => '204', 'msg' => 'ENC requiere un crédito mensual con plazo válido.'];
+                        }
+                        $dias = $prestamo->cuotas_pagar * 30;
+                        $cuentas = PlanCuentas::deMovimiento($companyId)
+                            ->whereIn('id', $configDetalle->pluck('plan_cuentas_id'))->get()->keyBy('id');
+                        $debe = $configDetalle->filter(function ($detalle) use ($cuentas, $dias) {
+                            $cuenta = $cuentas->get($detalle->plan_cuentas_id);
+                            return $detalle->debe_haber && $cuenta && $cuenta->prestamo
+                                && $cuenta->tiempo_inicio !== null && $dias >= $cuenta->tiempo_inicio
+                                && ($cuenta->tiempo_fin === null || $dias <= $cuenta->tiempo_fin);
+                        });
+                        if ($debe->count() !== 1) {
+                            return ['code' => '204', 'msg' => "Configure una única cuenta de cartera ENC para $dias días."];
                         }
 
-                        if (isset($prestamo->tipo_pago) && $prestamo->tipo_pago == "MENSUAL") {
-                            $diasPrestamos = $prestamo->cuotas_pagar * 30;
-
-                            foreach ($configDetalle as $key => $value) {
-
-                                if ($value->tabla == "" || $value->tabla == null) {
-                                    $valorFinal = $movimientos->valor_movimiento;
-                                } else {
-                                    $idPago = (int) $movimientos->{$value->campo_foraneo};
-                                    $cuota = CreditFolderDetail::find($idPago);
-                                    if (!$cuota) {
-                                        return ['code' => '204', 'msg' => 'La configuracion contable ENC referencia una cuota inexistente.'];
-                                    }
-                                    $valorFinal = $cuota->{$value->campo};
-                                }
-                                //$planCuentas = PlanCuentas::where('company_id', Auth::user()->company_id)->find($value->plan_cuentas_id);
-                                $planCuentas = PlanCuentas::where('company_id', Auth::user()->company_id)->find($value->plan_cuentas_id);
-                                if (!$planCuentas) {
-
-                                    return [
-                                        'code' => '204',
-                                        'msg' => 'No se genero el asiento: la configuracion contable ENC apunta a una cuenta inexistente. Plan cuenta ID: ' . $value->plan_cuentas_id
-                                    ];
-                                }
-
-                                if ((float) $valorFinal <= 0) {
-                                    continue;
-                                }
-
-                                if ($planCuentas->prestamo) {
-                                    //Buscar Plan
-                                    $rangoTiempo = false;
-                                    if ($diasPrestamos >= $planCuentas->tiempo_inicio && $diasPrestamos <= $planCuentas->tiempo_fin) {
-                                        $rangoTiempo = true;
-                                    }
-
-                                    if (!$rangoTiempo && is_null($planCuentas->tiempo_fin)) {
-                                        if ($diasPrestamos >= $planCuentas->tiempo_inicio) {
-                                            $rangoTiempo = true;
-                                        }
-                                    }
-
-                                    if ($rangoTiempo) {
-                                        $asientosDetalle = new AsientosDetalle();
-                                        $asientosDetalle->company_id = Auth::user()->company_id;
-                                        $asientosDetalle->asientos_header_id = $asientosHeader->id;
-                                        $asientosDetalle->plan_cuentas_id = $value->plan_cuentas_id;
-                                        $asientosDetalle->valor = $valorFinal;
-                                        $asientosDetalle->sedes_centro_costos_id = AsientosHeader::buscarSedesCentroCostos($movimientos->user_created_id);
-                                        $asientosDetalle->debe_haber = $value->debe_haber;
-                                        $asientosDetalle->fecha_contable = $movimientos->date_created . ' ' . $movimientos->hour_created;
-                                        $asientosDetalle->fecha_creacion = date('Y-m-d H:i:s');
-                                        $asientosDetalle->user_created = $movimientos->user_created_id;
-                                        $asientosDetalle->observacion = 'ASIENTO AUTOMATICO';
-                                        $asientosDetalle->status = true;
-                                        $asientosDetalle->save();
-                                    }
-                                } else {
-                                    if ($movimientos->banco_id == $planCuentas->banco_id) {
-                                        $asientosDetalle = new AsientosDetalle();
-                                        $asientosDetalle->company_id = Auth::user()->company_id;
-                                        $asientosDetalle->asientos_header_id = $asientosHeader->id;
-                                        $asientosDetalle->plan_cuentas_id = $value->plan_cuentas_id;
-                                        $asientosDetalle->valor = $valorFinal;
-                                        $asientosDetalle->sedes_centro_costos_id = AsientosHeader::buscarSedesCentroCostos($movimientos->user_created_id);
-                                        $asientosDetalle->debe_haber = $value->debe_haber;
-                                        $asientosDetalle->fecha_contable = $movimientos->date_created . ' ' . $movimientos->hour_created;
-                                        $asientosDetalle->fecha_creacion = date('Y-m-d H:i:s');
-                                        $asientosDetalle->user_created = $movimientos->user_created_id;
-                                        $asientosDetalle->observacion = 'ASIENTO AUTOMATICO';
-                                        $asientosDetalle->status = true;
-                                        $asientosDetalle->save();
-                                    }
-                                }
+                        if ($movimientos->banco_id) {
+                            $banco = Bancos::where('company_id', $companyId)->where('status', true)
+                                ->find($movimientos->banco_id);
+                            $vinculadas = PlanCuentas::deMovimiento($companyId)->bancarias()
+                                ->where('banco_id', $movimientos->banco_id)->pluck('id');
+                            if (!$banco || $vinculadas->count() !== 1) {
+                                return ['code' => '204', 'msg' => 'Revise en Bancos que el banco esté activo y tenga una única cuenta contable bancaria activa.'];
                             }
+                            $haber = $configDetalle->where('debe_haber', 0)->where('plan_cuentas_id', $vinculadas->first());
+                        } else {
+                            $forma = FormasPago::find($prestamo->forma_pago_id);
+                            if (!$forma || !$forma->credito_descargo_boveda) {
+                                return ['code' => '204', 'msg' => 'Falta el banco del desembolso ENC.'];
+                            }
+                            $haber = $configDetalle->filter(function ($detalle) use ($cuentas) {
+                                $cuenta = $cuentas->get($detalle->plan_cuentas_id);
+                                return !$detalle->debe_haber && $cuenta && !$cuenta->banco_id
+                                    && strpos($cuenta->codigo, '1.1.01.') === 0;
+                            });
                         }
-                        if (!isset($prestamo->tipo_pago) || $prestamo->tipo_pago != "MENSUAL") {
+                        if ($haber->count() !== 1) {
+                            return ['code' => '204', 'msg' => 'Configure un único Haber ENC para ' . ($movimientos->banco_id ? $banco->nombre : 'caja') . '.'];
+                        }
 
-                            return [
-                                'code' => '204',
-                                'msg' => 'No se genero el asiento: el credito no tiene tipo de pago MENSUAL configurado.'
+                        $lineas = [];
+                        foreach ([$debe->first(), $haber->first()] as $detalle) {
+                            $valor = $movimientos->valor_movimiento;
+                            if ($detalle->tabla) {
+                                $cuota = CreditFolderDetail::find($movimientos->{$detalle->campo_foraneo});
+                                $valor = $cuota ? $cuota->{$detalle->campo} : null;
+                            }
+                            if (!is_numeric($valor) || $valor <= 0 || round($valor, 2) !== round($movimientos->valor_movimiento, 2)) {
+                                return ['code' => '204', 'msg' => 'El importe configurado en ENC no coincide con el desembolso.'];
+                            }
+                            $lineas[] = [
+                                'company_id' => $companyId,
+                                'asientos_header_id' => $asientosHeader->id,
+                                'plan_cuentas_id' => $detalle->plan_cuentas_id,
+                                'valor' => $valor,
+                                'sedes_centro_costos_id' => self::buscarSedesCentroCostos($movimientos->user_created_id),
+                                'debe_haber' => $detalle->debe_haber,
+                                'fecha_contable' => $asientosHeader->fecha_contable,
+                                'fecha_creacion' => date('Y-m-d H:i:s'),
+                                'user_created' => $movimientos->user_created_id,
+                                'observacion' => 'ASIENTO AUTOMATICO',
+                                'status' => true,
                             ];
                         }
+                        DB::transaction(function () use ($asientosHeader, $lineas) {
+                            $asientosHeader->detalles()->delete();
+                            foreach ($lineas as $linea) {
+                                AsientosDetalle::create($linea);
+                            }
+                        });
                         break;
                     case 'PC': //PAGO CREDITOS
                     case 'PCA': //PAGO CREDITOS AUTOMATICO

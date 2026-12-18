@@ -2502,6 +2502,8 @@ class CreditosComponet extends Component
 
     public function entregarDineroModal($id)
     {
+        $this->banco_id = '';
+        $this->obligarCuentaInterna = 0;
         $this->cuentasDes = '';
         $this->formaPagoEntregaCredito = '';
         $credito = CreditFolderHeader::find($id);
@@ -2517,18 +2519,6 @@ class CreditosComponet extends Component
     }
     public function entregarDinero()
     {
-        /**
-         * [MODIFICACION - CONTABILIDAD]
-         * Se ha implementado la generación automática de asientos contables.
-         * Flujo:
-         * 1. Inicio de Transacción (DB::beginTransaction).
-         * 2. Obtención dinámica de cuentas:
-         *    - DEBE: Del Tipo de Préstamo (plan_cuenta_id).
-         *    - HABER: Del Banco seleccionado (PlanCuentas asociado).
-         * 3. Validación: Si faltan cuentas, se revierte y muestra error.
-         * 4. Creación de AsientosHeader y AsientosDetalle.
-         */
-
         $formaPago = FormasPago::find($this->formaPagoEntregaCredito);
         $cuentaAcreditar = 0;
         if ($formaPago) {
@@ -2542,7 +2532,7 @@ class CreditosComponet extends Component
                 'cuenta_credito' => ($this->formaPagoEntregaCredito == 0 || $cuentaAcreditar == 0) ? 'required' : '',
                 //'cuenta_credito' => 'required',
                 'documento_desembolso' => ($this->obligarCuentaInterna == 0) ? 'required' : '',
-                'banco_id' => ($this->obligarCuentaInterna == 0 && !$esEfectivo) ? 'required' : '',
+                'banco_id' => !$esEfectivo ? 'required|integer|min:1' : '',
             ],
             [
                 'formaPagoEntregaCredito.required' => 'Debe Seleecionar una forma de acreditación.',
@@ -2579,15 +2569,8 @@ class CreditosComponet extends Component
                 return;
             }
         }
-        $cuentaContableHaber = 0;
-
-        if ($esEfectivo) {
-            // Efectivo: el HABER contable sale de Caja General.
-            $cuentaContableHaber = null;
-        } else {
-            // Desembolso por Caja/Banco (HABER = Cuenta seleccionada en $this->banco_id)
-            $cuentaContableHaber = $this->banco_id;
-        }
+        $cuentaContableHaber = $esEfectivo ? null : $this->banco_id;
+        $advertenciasPrevias = request()->attributes->get('asientos_descuadrados', []);
 
         DB::beginTransaction();
         try {
@@ -2605,82 +2588,15 @@ class CreditosComponet extends Component
             $requiereEncajeEnCuenta = $credito->encaje && $credito->encaje_credito_cuenta === 'CUENTA';
             $destinoEncaje = $requiereEncajeEnCuenta ? $this->prepararEncajeDelDesembolso($credito) : null;
 
-            // --- INICIO LOGICA CONTABLE ---
-            $creditoHeader = $credito; // Reuse found record
-
-            // 1. Obtener Cuenta DEBE (Cartera)
-            $cuentaDebeId = $creditoHeader->cuenta_contable_id;
-            if (!$cuentaDebeId) {
-                $cuentaMadre = PlanCuentas::find($tipoPrestamo->plan_cuenta_id);
-                if ($cuentaMadre) {
-                    $plazoMeses = $creditoHeader->cuotas_pagar;
-                    $plazoEnDias = $plazoMeses * 30;
-                    $codigoMadre = $cuentaMadre->codigo;
-                    $codigoHija = '';
-
-                    if ($plazoEnDias <= 30) {
-                        $codigoHija = $codigoMadre . '.05';
-                    } elseif ($plazoEnDias <= 90) {
-                        $codigoHija = $codigoMadre . '.10';
-                    } elseif ($plazoEnDias <= 180) {
-                        $codigoHija = $codigoMadre . '.15';
-                    } elseif ($plazoEnDias <= 360) {
-                        $codigoHija = $codigoMadre . '.20';
-                    } else {
-                        $codigoHija = $codigoMadre . '.25';
-                    }
-
-                    $cuentaHija = PlanCuentas::where('codigo', $codigoHija)->where('company_id', Auth::user()->company_id)->first();
-                    if ($cuentaHija) {
-                        $cuentaDebeId = $cuentaHija->id;
-                    }
-                }
-            }
-            if (!$cuentaDebeId) {
-                $cuentaDebeId = $tipoPrestamo->plan_cuenta_id;
+            $creditoHeader = $credito;
+            if (!$esEfectivo && !Bancos::where('company_id', $companyId)->where('status', true)->find($this->banco_id)) {
+                throw new \DomainException('Seleccione una cuenta bancaria activa de la empresa.');
             }
 
-            // 2. Obtener Cuenta HABER (Caja/Banco)
-            $cuentaHaberId = null;
-
-            if ($esEfectivo) {
-                $cuentaCaja = PlanCuentas::where('company_id', Auth::user()->company_id)
-                    ->where(function ($query) {
-                        $query->where('codigo', '1.1.01.05.01')
-                            ->orWhere('nombre', 'like', '%CAJA GENERAL%');
-                    })
-                    ->where('status', true)
-                    ->orderBy('codigo')
-                    ->first();
-
-                if ($cuentaCaja) {
-                    $cuentaHaberId = $cuentaCaja->id;
-                }
-            } else {
-
-                if (!$cuentaHaberId && $this->banco_id) {
-                    $cuentaBanco = PlanCuentas::where('banco_id', $this->banco_id)
-                        ->where('company_id', Auth::user()->company_id)
-                        ->where('codigo', 'like', '1.1.%')
-                        ->where('status', true)
-                        ->orderBy('codigo')
-                        ->first();
-
-                    if ($cuentaBanco) {
-                        $cuentaHaberId = $cuentaBanco->id;
-                    }
-                }
-            }
-
-            if ($cuentaDebeId && !PlanCuentas::where('company_id', Auth::user()->company_id)->where('id', $cuentaDebeId)->exists()) {
-                $cuentaDebeId = null;
-            }
-            // Las cuentas faltantes se registran en el asiento pendiente.
-
-            // 1. Generar Movimientos
-            $movimiento = null;
+            // El evento de creación del movimiento consulta la forma de pago para distinguir caja de banco.
+            $credito->forma_pago_id = $this->formaPagoEntregaCredito;
+            $credito->save();
             $movimientoCliente = null;
-            //dd($movimiento, $esEfectivo, $id, $llevaContabilidad, $cuentaContableHaber);
             if ($esEfectivo) {
                 $movimiento = $this->movimientoCreditoCuentaEmpresa($id, $llevaContabilidad, $cuentaContableHaber);
                 $movimientoCliente = $this->movimientoCreditoCuentaCliente(
@@ -2698,79 +2614,19 @@ class CreditosComponet extends Component
             $credito->user_verified_id = Auth::user()->id;
             $credito->user_verified_name = Auth::user()->username;
             $credito->status = 'ENTREGADO';
-            $credito->forma_pago_id = $this->formaPagoEntregaCredito;
             $credito->documento_desembolso = $this->documento_desembolso;
             $credito->save();
 
             $this->contabilizarMovimientoSiDiferido($credito->id, $llevaContabilidad);
 
 
-            // 2. Lógica Contable (Vinculada al Movimiento)
-            $company = Company::find(Auth::user()->company_id);
-            if ($movimiento && $company && $company->puedeContabilizar($movimiento->date_created)) {
-                $valorDesembolsoContable = $movimiento->valor_movimiento;
-                // Buscar el AsientoHeader creado automáticamente por el Observer
-                $asiento = AsientosHeader::where('customer_movimiento_id', $movimiento->id)->first();
-
-                // Si no existe (por falta de config), lo creamos manualmente vinculado
-                if (!$asiento) {
-                    $asiento = AsientosHeader::create([
-                        'company_id' => Auth::user()->company_id,
-                        'manual' => false,
-                        'fecha_contable' => date('Y-m-d H:i:s'),
-                        'fecha_creacion' => date('Y-m-d H:i:s'),
-                        'user_created' => Auth::user()->id,
-                        'concepto_id' => 2, // EGRESO
-                        'descripcion' => 'ENTREGA DE CRÉDITO N° ' . $creditoHeader->code . ' - SOCIO: ' . $creditoHeader->customer_name,
-                        'status' => true,
-                        'glosa' => 'ENTREGA DE CRÉDITO N° ' . $creditoHeader->code,
-                        'customer_movimiento_id' => $movimiento->id
-                    ]);
-                } else {
-                    // Si existe, nos aseguramos que tenga el concepto correcto y limpiamos detalles basura
-                    $asiento->concepto_id = 2; // EGRESO
-                    $asiento->status = true;
-                    $asiento->descripcion = 'ENTREGA DE CRÉDITO N° ' . $creditoHeader->code . ' - SOCIO: ' . $creditoHeader->customer_name;
-                    $asiento->save();
-                    // Borrar detalles vacíos o incorrectos que haya creado el observer
-                    AsientosDetalle::where('asientos_header_id', $asiento->id)->delete();
-                }
-
-                // Detalle DEBE (Cartera)
-                if ($cuentaDebeId) {
-                    AsientosDetalle::create([
-                        'company_id' => Auth::user()->company_id,
-                        'asientos_header_id' => $asiento->id,
-                        'plan_cuentas_id' => $cuentaDebeId,
-                        'valor' => $valorDesembolsoContable,
-                        'debe_haber' => 1, // Debe (1=DEBE)
-                        'fecha_contable' => date('Y-m-d H:i:s'),
-                        'fecha_creacion' => date('Y-m-d H:i:s'),
-                        'user_created' => Auth::user()->id,
-                        'observacion' => 'CARTERA DE CRÉDITO',
-                        'status' => true
-                    ]);
-                }
-
-                // Detalle HABER (Banco/Caja)
-                if ($cuentaHaberId) {
-                    AsientosDetalle::create([
-                        'company_id' => Auth::user()->company_id,
-                        'asientos_header_id' => $asiento->id,
-                        'plan_cuentas_id' => $cuentaHaberId,
-                        'valor' => $valorDesembolsoContable,
-                        'debe_haber' => 0, // Haber (0=HABER)
-                        'fecha_contable' => date('Y-m-d H:i:s'),
-                        'fecha_creacion' => date('Y-m-d H:i:s'),
-                        'user_created' => Auth::user()->id,
-                        'observacion' => 'DESEMBOLSO DE CRÉDITO',
-                        'status' => true
-                    ]);
-                }
-                if (!$cuentaDebeId || !$cuentaHaberId) {
-                    AsientosHeader::advertirRevision($asiento, 'Falta la cuenta contable de Cartera o Banco/Caja para el desembolso.');
-                } elseif (!AsientosHeader::estaCuadrado($asiento->id)) {
-                    AsientosHeader::advertirDescuadre($asiento);
+            // CustomerMovimiento genera ENC con la misma configuración que el recálculo.
+            $company = Company::findOrFail($companyId);
+            if ($company->puedeContabilizar($movimiento->date_created)) {
+                $asiento = AsientosHeader::where('company_id', $companyId)
+                    ->where('customer_movimiento_id', $movimiento->id)->where('status', true)->first();
+                if (!$asiento || $asiento->pendiente_contable || !AsientosHeader::estaCuadrado($asiento->id)) {
+                    throw new \DomainException('No se realizó la entrega. ' . ($asiento->descripcion ?? 'Revise la configuración contable ENC.'));
                 }
             }
 
@@ -2788,6 +2644,7 @@ class CreditosComponet extends Component
             DB::commit();
         } catch (\Throwable $e) {
             DB::rollBack();
+            request()->attributes->set('asientos_descuadrados', $advertenciasPrevias);
             $data = [
                 'titulo' => 'Error',
                 'color' => 'danger',
@@ -5110,7 +4967,8 @@ class CreditosComponet extends Component
             ->where('status', 'A')
             ->get();
         $garantes = Customer::orderBy('apellidos', 'asc')->get();
-        $bancos = Bancos::where('tipo_cuenta_id', '>', 0)->where('numero_cuenta', '!=', '')->where('status', true)->get();
+        $bancos = Bancos::where('company_id', Auth::user()->company_id)
+            ->where('tipo_cuenta_id', '>', 0)->where('numero_cuenta', '!=', '')->where('status', true)->get();
         return view('livewire.creditos.creditos-componet', compact('clientes', 'cliente', 'filesCreditos', 'formasPago', 'company', 'prestamosListado', 'garantes', 'bancos'));
     }
 }
