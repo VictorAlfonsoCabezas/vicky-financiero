@@ -44,29 +44,41 @@
                 if (regla.multa) {
                     const respuesta = await Swal.fire({
                         title: '¿Cobrar esta multa?',
-                        text: datos.cliente + ' · ' + regla.concepto + ' · $' + regla.valor +
-                            '. Si eliges no cobrar, se omitirá solo esta regla.',
-                        icon: 'warning',
+                        text: datos.cliente + ' · ' + regla.concepto + '. Valor original: $' + regla.valor +
+                            '. Ingresa el valor a cobrar solo en esta operación.',
+                        type: 'warning',
+                        input: 'text',
+                        inputValue: regla.valor,
+                        inputAttributes: { inputmode: 'decimal', 'aria-label': 'Valor de la multa en dólares' },
+                        inputValidator: valor => {
+                            if (!/^\d{1,6}([.,]\d{1,2})?$/.test(valor) || Number(valor.replace(',', '.')) <= 0) {
+                                return 'Ingresa un valor entre $0,01 y $999999,99 con hasta dos decimales.';
+                            }
+                        },
                         showCloseButton: true,
                         closeButtonAriaLabel: 'Cerrar y dejar la solicitud pendiente',
                         allowEscapeKey: true,
                         showCancelButton: true,
                         confirmButtonText: 'Sí, cobrar multa',
                         cancelButtonText: 'No cobrar multa',
-                        focusCancel: true,
+                        focusConfirm: false,
                         allowOutsideClick: false
                     });
-                    const autorizada = respuesta.isConfirmed === true || respuesta.value === true;
-                    if (!autorizada && respuesta.dismiss !== Swal.DismissReason.cancel) return;
-                    decisiones[regla.id] = autorizada;
+                    if (respuesta.dismiss === Swal.DismissReason.cancel) {
+                        decisiones[regla.id] = false;
+                    } else if (typeof respuesta.value === 'string') {
+                        decisiones[regla.id] = Number(respuesta.value.replace(',', '.')).toFixed(2);
+                    } else {
+                        return;
+                    }
                 }
-                agregar(regla.concepto + ' · ' + (decisiones[regla.id] === false
-                    ? 'Sin cobro' : 'Retiro de $' + regla.valor));
+                const importe = regla.multa ? decisiones[regla.id] : regla.valor;
+                agregar(regla.concepto + ' · ' + (importe === false ? 'Sin cobro' : 'Retiro de $' + importe));
             }
             await Swal.fire({
                 title: '¿Aprobar esta solicitud?',
                 html: resumen,
-                icon: 'question',
+                type: 'question',
                 showCancelButton: true,
                 confirmButtonText: 'Sí, aprobar',
                 cancelButtonText: 'Cancelar',

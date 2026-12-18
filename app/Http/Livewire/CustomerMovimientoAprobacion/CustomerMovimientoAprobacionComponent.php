@@ -170,10 +170,23 @@ class CustomerMovimientoAprobacionComponent extends Component
                 if (($firma !== null || $reglas) && $firma !== $this->firmaReglas($solicitud, $reglas)) {
                     throw ValidationException::withMessages(['solicitud' => 'Confirma nuevamente el depósito y sus reglas vigentes.']);
                 }
-                foreach ($reglas as $regla) {
-                    if ($regla['multa'] && !is_bool($decisiones[$regla['id']] ?? null)) {
+                foreach ($reglas as $indice => $regla) {
+                    if (!$regla['multa']) continue;
+                    $decision = $decisiones[$regla['id']] ?? null;
+                    if ($decision === null) {
                         throw ValidationException::withMessages(['solicitud' => 'Falta confirmar si se cobra la multa de ' . $regla['concepto']]);
                     }
+                    $reglas[$indice]['valor_original'] = $regla['valor'];
+                    if ($decision === false) {
+                        $reglas[$indice]['valor'] = '0.00';
+                        continue;
+                    }
+                    // Las confirmaciones anteriores enviaban true para cobrar el importe original.
+                    $importe = $decision === true ? $regla['valor'] : $decision;
+                    if (!is_string($importe) || !preg_match('/\A\d{1,6}(?:\.\d{1,2})?\z/', $importe) || (float) $importe <= 0) {
+                        throw ValidationException::withMessages(['solicitud' => 'Importe de multa inválido. Usa un valor positivo de hasta seis enteros y dos decimales.']);
+                    }
+                    $reglas[$indice]['valor'] = number_format((float) $importe, 2, '.', '');
                 }
                 $this->procesarAprobacion($solicitud, $cuenta, $reglas, $decisiones);
             });
@@ -415,7 +428,7 @@ class CustomerMovimientoAprobacionComponent extends Component
         $debito = TypeTransaction::where('company_id', $empresa)->where('name_corto', 'DCT')
             ->where('action', 'R')->where('status', true)->first();
         foreach ($reglas as $indice => $regla) {
-            $cobrar = !$regla['multa'] || $decisiones[$regla['id']];
+            $cobrar = !$regla['multa'] || $decisiones[$regla['id']] !== false;
             $reglas[$indice]['cobrar'] = $cobrar;
             if (!$cobrar) continue;
 

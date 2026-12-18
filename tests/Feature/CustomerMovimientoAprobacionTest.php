@@ -126,6 +126,38 @@ class CustomerMovimientoAprobacionTest extends TestCase
         $this->assertEquals(7, CustomerHistorial::count());
     }
 
+    public function testMultaEditadaSoloAfectaLaAprobacionActual()
+    {
+        $this->prepararReglas();
+        $solicitud = $this->requestRow();
+        $this->confirmarReglas($solicitud, [39 => '99.00', 41 => '5.25'])->assertHasNoErrors();
+        $registro = json_decode($solicitud->fresh()->reglas_aprobacion, true);
+        $multa = $registro['reglas'][2];
+        $this->assertEquals(1, $registro['usuario_id']);
+        $this->assertSame('2.00', $multa['valor_original']);
+        $this->assertSame('5.25', $multa['valor']);
+        $this->assertTrue($multa['cobrar']);
+        $this->assertEquals(2, TransaccionesCuentas::findOrFail(41)->valor_multa);
+        $this->assertEquals([100, 1, 1, 5.25], CustomerMovimiento::orderBy('id')->pluck('valor_movimiento')->all());
+        $this->assertEquals([5.25, 5.25], AsientosHeader::findOrFail($multa['asiento_id'])->detalles()->pluck('valor')->all());
+        $this->assertEquals(92.75, CartolaDetail::orderByDesc('id')->value('saldo_transaction'));
+        $this->assertEquals(5.25, CustomerHistorial::orderByDesc('id')->value('valor_movimiento'));
+        $this->confirmarReglas($this->requestRow(), [41 => '0.50'])->assertHasNoErrors();
+        $this->assertEquals(0.50, CustomerMovimiento::orderByDesc('id')->value('valor_movimiento'));
+    }
+
+    public function testMultaEditadaInvalidaOSinSaldoDejaPendienteElDeposito()
+    {
+        $this->prepararReglas();
+        $solicitud = $this->requestRow();
+        foreach (['0', '-1', '0.001', '1e2', '1000000', '98.01'] as $valor) {
+            $this->confirmarReglas($solicitud, [41 => $valor])->assertHasErrors('solicitud');
+            $this->assertSame('PENDIENTE', $solicitud->fresh()->estado);
+            $this->assertEquals(0, CustomerMovimiento::count());
+            $this->assertEquals(0, AsientosHeader::count());
+        }
+    }
+
     public function testNoHayCobrosParcialesSinDecisionSaldoOAsiento()
     {
         $this->prepararReglas();
