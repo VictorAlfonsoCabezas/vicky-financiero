@@ -111,6 +111,9 @@ class CustomerMovimiento extends Model
             } else {
                 return;
             }
+            if (!FormasPago::esTransferenciaDelMovimiento($model)) {
+                return;
+            }
             $config = CustomerTipoAhorros::join('tipo_ahorros as tipo', 'tipo.id', '=', 'customer_tipo_ahorros.tipo_ahorros_id')
                 ->where('customer_tipo_ahorros.company_id', $model->company_id)
                 ->where('customer_tipo_ahorros.customer_id', $model->customer_id)

@@ -118,7 +118,8 @@ class AsientosHeader extends Model
         if (in_array($resultado['code'] ?? null, ['201', '202', '204', '500'], true)) {
             $resultado = self::crearAsientoPendiente($id, $table, $resultado['msg'], $general);
         }
-        if (!$general && $table === 'customer_movimientos' && $origen->config_plan_ahorro_id) {
+        if (!$general && $table === 'customer_movimientos' && $origen->config_plan_ahorro_id
+            && !$origen->config_plan_regla_id && FormasPago::esTransferenciaDelMovimiento($origen)) {
             $aviso = self::contabilizarAdicionalAhorro($origen);
             if ($aviso) return $aviso;
         }
@@ -857,7 +858,7 @@ class AsientosHeader extends Model
                                             $asientosDetalle->save();
                                         }
                                     } else {
-                                        $usaBanco = self::movimientoPagoCreditoUsaBanco($movimientoPagoCredito);
+                                        $usaBanco = FormasPago::esTransferenciaDelMovimiento($movimientoPagoCredito);
                                         $movimientoBancoId = $usaBanco ? ($movimientoPagoCredito->banco_id ?? null) : null;
 
                                         if (!$usaBanco && self::esCuentaBanco($planCuentas)) {
@@ -1359,15 +1360,4 @@ class AsientosHeader extends Model
         return $planCuentas && strpos((string) $planCuentas->codigo, '1.1.03') === 0;
     }
 
-    private static function movimientoPagoCreditoUsaBanco($movimiento)
-    {
-        $formaPagoName = strtoupper(trim((string) ($movimiento->forma_pago_name ?? '')));
-
-        if ($formaPagoName === '' && !empty($movimiento->forma_pago_id)) {
-            $formaPago = FormasPago::find($movimiento->forma_pago_id);
-            $formaPagoName = strtoupper(trim((string) ($formaPago->nombre ?? '')));
-        }
-
-        return $formaPagoName === 'TRANSFERENCIA';
-    }
 }

@@ -71,6 +71,10 @@ class CustomerMovimientoAprobacionTest extends TestCase
 
     private function prepararReglas()
     {
+        DB::table('formas_pago')->insert([
+            ['id' => 2, 'nombre' => 'CHEQUE '],
+            ['id' => 8, 'nombre' => ' Transferencia '],
+        ]);
         DB::table('company')->update(['contabilidad' => 1, 'fecha_inicio_contable' => '2020-01-01']);
         DB::table('tipo_ahorros')->update(['cuenta_transaccional' => 1]);
         TypeTransaction::create(['id' => 4, 'company_id' => 10, 'name_corto' => 'DCT', 'name' => 'Débito', 'action' => 'R', 'afecta' => 'C']);
@@ -163,11 +167,11 @@ class CustomerMovimientoAprobacionTest extends TestCase
     {
         $this->prepararReglas();
         DB::table('tipo_ahorros')->update(['config_plan_deposito_id' => 39, 'config_plan_retiro_id' => 40]);
-        $this->confirmarReglas($this->requestRow(), [41 => false])->assertHasNoErrors();
+        $this->confirmarReglas($this->requestRow(['forma_pago_id' => 8, 'banco_id' => 3]), [41 => true])->assertHasNoErrors();
         $deposito = CustomerMovimiento::orderBy('id')->firstOrFail();
-        $this->assertEquals(3, CustomerMovimiento::count());
-        $this->assertEquals(3, CartolaDetail::count());
-        $this->assertEquals(3, CustomerHistorial::count());
+        $this->assertEquals(4, CustomerMovimiento::count());
+        $this->assertEquals(4, CartolaDetail::count());
+        $this->assertEquals(4, CustomerHistorial::count());
         $this->assertEquals(1, AsientosHeader::where('adicional_ahorro', 1)->count());
         $adicional = AsientosHeader::where('adicional_ahorro', 1)->firstOrFail();
         $this->assertEquals(39, $adicional->config_plan_header_id);
@@ -182,7 +186,33 @@ class CustomerMovimientoAprobacionTest extends TestCase
         $this->assertEquals(0, $adicional->detalles()->count());
     }
 
-    public function testAdicionalFijoRespetaElBancoConfiguradoEnEfectivoYConOtroBanco()
+    public function testSinTransferenciaNoSeGeneraAdicionalNiAlRecalcularConfiguracionesAnteriores()
+    {
+        $this->prepararReglas();
+        DB::table('tipo_ahorros')->update(['config_plan_deposito_id' => 39, 'config_plan_retiro_id' => 40]);
+        TypeTransaction::create(['id' => 5, 'company_id' => 10, 'name_corto' => 'EG', 'name' => 'Retiro', 'action' => 'R']);
+        ConfigPlanHeader::where('id', 41)->update(['type_transaction_id' => 5]);
+        foreach ([1 => 'S', 5 => 'R'] as $tipo => $accion) {
+            foreach ([1, 2, null] as $forma) {
+                $mov = CustomerMovimiento::create([
+                    'company_id' => 10, 'customer_id' => 1, 'customer_tipo_ahorro_id' => 1,
+                    'type_transaction_id' => $tipo, 'type_transaction_action' => $accion,
+                    'forma_pago_id' => $forma, 'banco_id' => $forma === 2 ? 3 : null,
+                    'valor_movimiento' => 25, 'status' => true, 'date_created' => date('Y-m-d'),
+                    'hour_created' => '10:00:00', 'user_created_id' => 1,
+                ]);
+                $this->assertNull($mov->fresh()->config_plan_ahorro_id);
+                CustomerMovimiento::whereKey($mov->id)->update(['config_plan_ahorro_id' => $tipo === 1 ? 39 : 40]);
+                AsientosHeader::recalcularAsientos($mov->id);
+                $asientos = AsientosHeader::where('customer_movimiento_id', $mov->id)->get();
+                $this->assertCount(1, $asientos);
+                $this->assertNull($asientos->first()->adicional_ahorro);
+                $this->assertTrue(AsientosHeader::estaCuadrado($asientos->first()->id));
+            }
+        }
+    }
+
+    public function testAdicionalFijoRespetaElBancoConfiguradoEnTransferenciasConOtroBanco()
     {
         $this->prepararReglas();
         DB::table('tipo_ahorros')->update(['config_plan_deposito_id' => 39, 'config_plan_retiro_id' => 40]);
@@ -195,7 +225,7 @@ class CustomerMovimientoAprobacionTest extends TestCase
             $movimiento = CustomerMovimiento::create([
                 'company_id' => 10, 'customer_id' => 1, 'customer_tipo_ahorro_id' => 1,
                 'type_transaction_id' => $lado ? 1 : 5, 'type_transaction_action' => $lado ? 'S' : 'R',
-                'banco_id' => $lado ? null : 1, 'valor_movimiento' => 1000, 'status' => true,
+                'forma_pago_id' => 8, 'banco_id' => 1, 'valor_movimiento' => 1000, 'status' => true,
                 'date_created' => date('Y-m-d'), 'hour_created' => '10:00:00', 'user_created_id' => 1,
             ]);
             AsientosHeader::recalcularAsientos($movimiento->id);
@@ -223,7 +253,7 @@ class CustomerMovimientoAprobacionTest extends TestCase
         $retiro = CustomerMovimiento::create(['company_id' => 10, 'customer_id' => 1, 'customer_tipo_ahorro_id' => 1,
             'type_transaction_id' => 5, 'type_transaction_action' => 'R', 'type_transaction_name' => 'Retiro',
             'valor_movimiento' => 25, 'date_created' => date('Y-m-d'), 'hour_created' => '10:00:00',
-            'banco_id' => 4, 'status' => true, 'user_created_id' => 1]);
+            'forma_pago_name' => 'TRANSFERENCIA', 'banco_id' => 4, 'status' => true, 'user_created_id' => 1]);
         $adicional = AsientosHeader::where('adicional_ahorro', 1)->firstOrFail();
         $this->assertEquals(40, $adicional->config_plan_header_id);
         $this->assertEquals([1, 4], $adicional->detalles()->pluck('plan_cuentas_id')->all());

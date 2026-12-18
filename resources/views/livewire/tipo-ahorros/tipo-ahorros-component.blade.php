@@ -193,7 +193,7 @@
                         <hr>
                         <fieldset class="border rounded p-3 my-3">
                             <legend class="float-none w-auto px-2 fs-6 fw-bold">Asientos adicionales</legend>
-                            <p class="text-muted mb-2">Cada configuración genera un segundo asiento por el importe total de los nuevos movimientos. No afecta el saldo ni la cartola. Los débitos por reglas quedan excluidos.</p>
+                            <p class="text-muted mb-2">Solo los depósitos y retiros por <strong>transferencia</strong> generan un asiento adicional por el importe total. El saldo y la cartola no cambian. Se excluyen los débitos por reglas y las multas.</p>
                             <div class="row g-3">
                                 <div class="col-md-6">
                                     @include('livewire.tipo-ahorros.asiento-regla', ['campo' => 'asientoDeposito', 'seleccion' => $asientoDeposito, 'etiqueta' => 'Depósitos'])
