@@ -60,6 +60,10 @@
             '<input id="valorDebito" class="form-control" inputmode="decimal" autocomplete="off"></div>' +
             '<div class="bg-light rounded p-3" aria-live="polite"></div>';
         contenido.querySelector('p').textContent = (d.socio || '') + ' · Crédito ' + d.credito + ' · Letra #' + d.numero;
+        const cuenta = document.createElement('div');
+        cuenta.className = 'fw-bold text-dark mt-2';
+        cuenta.textContent = 'Cuenta de débito · ' + d.cuenta;
+        contenido.querySelector('p').appendChild(cuenta);
         const campo = contenido.querySelector('input');
         const resumen = contenido.lastElementChild;
         const centavos = () => {

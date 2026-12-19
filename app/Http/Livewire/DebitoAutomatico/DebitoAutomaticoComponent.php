@@ -34,17 +34,42 @@ class DebitoAutomaticoComponent extends Component
         $this->fechaFin = date('Y-m-d');
     }
 
+    public $cuentasElegidas = [];
+
+    private function cuentasHabilitadas($socios)
+    {
+        return CustomerTipoAhorros::join('tipo_ahorros as tipo', 'tipo.id', '=', 'customer_tipo_ahorros.tipo_ahorros_id')
+            ->join('customer as socio', 'socio.id', '=', 'customer_tipo_ahorros.customer_id')
+            ->where('customer_tipo_ahorros.company_id', Auth::user()->company_id)
+            ->where('tipo.company_id', Auth::user()->company_id)
+            ->where('socio.company_id', Auth::user()->company_id)
+            ->whereIn('customer_tipo_ahorros.customer_id', $socios)
+            ->where('customer_tipo_ahorros.status', true)->where('tipo.status', true)
+            ->where(function ($query) {
+                $query->where('tipo.descargo_creditos', true)->orWhereNull('tipo.descargo_creditos');
+            })
+            ->select('customer_tipo_ahorros.*', 'customer_tipo_ahorros.id as customer_tipo_ahorros_id',
+                'tipo.name as tipo_ahorro_name', 'socio.code as codigo_socio')
+            ->orderBy('customer_tipo_ahorros.codigo')->orderBy('customer_tipo_ahorros.id');
+    }
+
     public function debitoAutomaticonotificacion($id, $customer_tipo_id, $mora)
     {
         $empresa = Auth::user()->company_id;
         $letra = CreditFolderDetail::where('company_id', $empresa)->where('status', 'PENDIENTE')->findOrFail($id);
         $credito = CreditFolderHeader::where('company_id', $empresa)->where('code', $letra->code_folder_header)
             ->where('status', 'ENTREGADO')->firstOrFail();
-        $cuenta = CustomerTipoAhorros::where('company_id', $empresa)->where('customer_id', $credito->customer_id)
-            ->where('status', true)->findOrFail($customer_tipo_id);
+        $cuenta = $this->cuentasHabilitadas([$credito->customer_id])
+            ->where('customer_tipo_ahorros.id', $customer_tipo_id)->first();
+        if (!$cuenta) {
+            $this->dispatchBrowserEvent('alerta', ['titulo'=>'Cuenta de débito', 'color'=>'warning',
+                'mensaje'=>'Selecciona una cuenta habilitada del socio.']);
+            return;
+        }
         $interes = $mora ? round(BaseController::calculoInteresMoraLetraValorMensual($id), 2) : 0;
         $this->dispatchBrowserEvent('notificarAccion', [
             'id' => $id, 'customer_tipo_id' => $cuenta->id, 'mora' => $mora,
+            'cuenta' => $cuenta->codigo . ' · ' . $cuenta->tipo_ahorro_name,
             'socio' => $credito->customer_name, 'credito' => $credito->code, 'numero' => $letra->numero_cuota,
             'cuota' => (int) round($letra->valor_cuota * 100), 'interes' => (int) round($interes * 100),
             'total' => self::totalCentavos($letra, $interes),
@@ -91,11 +116,10 @@ class DebitoAutomaticoComponent extends Component
                 }
                 $credito = CreditFolderHeader::where('company_id', $empresa)->where('status', 'ENTREGADO')
                     ->where('code', $cuota->code_folder_header)->lockForUpdate()->firstOrFail();
-                $cuenta = CustomerTipoAhorros::where('company_id', $empresa)->where('customer_id', $credito->customer_id)
-                    ->where('status', true)->lockForUpdate()->findOrFail($customer_tipo_id);
-                $tipo = \App\Models\TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
-                if ($tipo->descargo_creditos !== null && !$tipo->descargo_creditos) {
-                    throw new \DomainException('La cuenta no admite débitos de crédito.');
+                $cuenta = $this->cuentasHabilitadas([$credito->customer_id])
+                    ->where('customer_tipo_ahorros.id', $customer_tipo_id)->lockForUpdate()->first();
+                if (!$cuenta) {
+                    throw new \DomainException('La cuenta seleccionada no está habilitada para este socio.');
                 }
                 if (CreditFolderDetail::where('company_id', $empresa)->where('code_folder_header', $credito->code)
                     ->where('status', 'PENDIENTE')->where('numero_cuota', '<', $cuota->numero_cuota)->exists()) {
@@ -135,6 +159,7 @@ class DebitoAutomaticoComponent extends Component
                 }
                 return [$pago, $resultado];
             });
+            unset($this->cuentasElegidas[$id]);
             $revision = !empty($resultado['warning']);
             $color = $revision ? 'warning' : 'success';
             $mensaje = 'Pago realizado. ' . $resultado['msg'];
@@ -263,12 +288,8 @@ class DebitoAutomaticoComponent extends Component
             'credit_folder_headers.id as credit_folder_headers_id',
             DB::raw("CONCAT(customer.nombres, ' ', customer.apellidos) as nombre_completo"),
             'customer.numero_documento',
-            'customer.code as codigo_socio',
-            'customer_tipo_ahorros.tipo_ahorros_id',
+            'customer.id as socio_id',
             DB::raw("DATEDIFF(NOW(), credit_folder_details.date_vencimiento) as dias_mora"),
-            'tipo_ahorros.name as tipo_ahorro_name',
-            'tipo_ahorros.class as tipo_ahorro_class',
-            'customer_tipo_ahorros.id as customer_tipo_ahorros_id',
         )
             ->joinSub($primeras, 'orden', 'orden.code_folder_header', '=', 'credit_folder_details.code_folder_header')
             ->join('credit_folder_details as primera', function ($join) {
@@ -279,12 +300,6 @@ class DebitoAutomaticoComponent extends Component
             })
             ->leftjoin('credit_folder_headers', 'credit_folder_details.code_folder_header', '=', 'credit_folder_headers.code')
             ->leftjoin('customer', 'credit_folder_headers.customer_id', '=', 'customer.id')
-            ->leftJoin('customer_tipo_ahorros', function ($join) {
-                $join->on('customer.id', '=', 'customer_tipo_ahorros.customer_id')
-                    ->on('customer_tipo_ahorros.company_id', '=', 'credit_folder_details.company_id')
-                    ->where('customer_tipo_ahorros.status', true);
-            })
-            ->leftjoin('tipo_ahorros', 'customer_tipo_ahorros.tipo_ahorros_id', '=', 'tipo_ahorros.id')
             ->where('credit_folder_details.company_id', Auth::user()->company_id)
             ->where('credit_folder_details.status', 'PENDIENTE')
             ->where('credit_folder_headers.company_id', Auth::user()->company_id)
@@ -296,16 +311,23 @@ class DebitoAutomaticoComponent extends Component
                     ->orWhere('customer.numero_documento', 'like', '%' . $this->search . '%');
             })
 
-            ->where(function ($query) {
-                $query->whereRaw("tipo_ahorros.descargo_creditos = true OR tipo_ahorros.descargo_creditos IS NULL");
-            })
             ->orderBy('vencimiento_primera')
             ->orderBy('credit_folder_headers.id')
             ->orderBy('credit_folder_details.numero_cuota')
             ->orderBy('credit_folder_details.id')
-            ->groupBy('credit_folder_details.id')
+
             ->paginate(50);
-        $this->cargarSaldos($detalle->getCollection());
+        // Paginar letras primero para que cada una aparezca una sola vez.
+        $cuentas = $this->cuentasHabilitadas($detalle->getCollection()->pluck('socio_id')->unique())->get();
+        $this->cargarSaldos($cuentas);
+        $porSocio = $cuentas->groupBy('customer_id');
+        foreach ($detalle as $letra) {
+            $opciones = $porSocio->get($letra->socio_id, collect());
+            $id = $this->cuentasElegidas[$letra->id] ?? null;
+            $elegida = $opciones->count() === 1 ? $opciones->first() : $opciones->firstWhere('id', $id);
+            $letra->setRelation('opcionesDebito', $opciones);
+            $letra->setRelation('cuentaDebito', $elegida);
+        }
         return view('livewire.debito-automatico.debito-automatico-component', compact('detalle'));
     }
 }

@@ -341,7 +341,8 @@ class AsientoDebitoAutomaticoTest extends TestCase
         foreach ([
             'company' => 'cartola_a, enviar_mails, porcentaje_mora, dias_gracia, interes_fijo_parametrizado',
             'customer' => 'code, nombres, apellidos',
-            'customer_tipo_ahorros' => 'status integer',
+            'customer_tipo_ahorros' => 'status integer, codigo',
+            'tipo_ahorros' => 'status integer, descargo_creditos integer, name',
             'type_transactions' => 'action, name, description',
             'customer_movimientos' => 'customer_code, afecta, customer_address, customer_telefono, type_transaction_action, saldo_general, observation, user_created_id',
             'credit_folder_headers' => 'status, total_pagando, updated_at',
@@ -357,7 +358,11 @@ class AsientoDebitoAutomaticoTest extends TestCase
             \Illuminate\Support\Facades\Schema::create($modelo->getTable(), function ($tabla) use ($modelo) {
                 $tabla->increments('id');
                 foreach (array_unique(array_diff($modelo->getFillable(), ['id'])) as $campo) {
-                    $tabla->string($campo)->nullable();
+                    if ($modelo instanceof \App\Models\CustomerHistorial && $campo === 'status') {
+                        $tabla->boolean('status')->default(true);
+                    } else {
+                        $tabla->string($campo)->nullable();
+                    }
                 }
                 $tabla->timestamps();
             });
@@ -365,8 +370,9 @@ class AsientoDebitoAutomaticoTest extends TestCase
         DB::statement("INSERT INTO customer (id,company_id,code) VALUES (1,1,'S1')");
         DB::statement("INSERT INTO type_transactions (id,company_id,name_corto) VALUES (3,1,'SE')");
         DB::statement("UPDATE type_transactions SET action=CASE WHEN id=1 THEN 'R' ELSE 'S' END, name=name_corto");
+        DB::statement('UPDATE tipo_ahorros SET status=1, descargo_creditos=1');
         DB::statement("UPDATE company SET cartola_a=20, enviar_mails=0");
-        DB::statement("UPDATE customer_tipo_ahorros SET status=1");
+        DB::statement("UPDATE customer_tipo_ahorros SET status=1, codigo='001'");
         DB::statement("UPDATE credit_folder_headers SET status='ENTREGADO', total_pagando=0");
         DB::statement("UPDATE credit_folder_details SET status='PENDIENTE', valor_cuota=179.24, valor_pagado=0");
         DB::statement("INSERT INTO customer_historials (customer_code,customer_tipo_ahorro_id,type_transaction_action,status,valor_movimiento)
@@ -378,6 +384,29 @@ class AsientoDebitoAutomaticoTest extends TestCase
         });
         DB::table('credit_folder_details')->update(['capital_amortizado' => $capital, 'valor_gasto' => $gasto]);
         DB::table('credit_folder_details')->update(['date_vencimiento'=>'2026-01-31']);
+    }
+
+    public function test_confirma_y_debita_solo_la_cuenta_elegida_del_socio()
+    {
+        $this->prepararPago();
+        DB::statement("INSERT INTO customer_tipo_ahorros VALUES (2,1,1,1,1,'002'),(3,1,2,1,1,'003')");
+        DB::statement("INSERT INTO customer_historials (customer_code,customer_tipo_ahorro_id,type_transaction_action,status,valor_movimiento)
+            VALUES ('S1',2,'S',1,250)");
+        $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
+        $modulo->debitoAutomaticonotificacion(1,2,false);
+        $datos = $modulo->getDispatchQueue()[0]['data'];
+        $this->assertEquals(25000, $datos['saldo']);
+        $this->assertStringContainsString('002', $datos['cuenta']);
+        $modulo->debitoAutomatico(1,3,false,'100');
+        DB::table('customer_tipo_ahorros')->where('id',2)->update(['status'=>0]);
+        $modulo->debitoAutomatico(1,2,false,'100');
+        $this->assertEquals(0, CustomerMovimiento::count());
+        DB::table('customer_tipo_ahorros')->where('id',2)->update(['status'=>1]);
+        $modulo->debitoAutomatico(1,2,false,'100');
+        $this->assertEquals(2, CustomerMovimiento::where('type_transaction_name','DEA')->value('customer_tipo_ahorro_id'));
+        $this->assertEquals(500, \App\Http\Controllers\Base\BaseController::saldoCuentaCliente(1));
+        $this->assertEquals(150, \App\Http\Controllers\Base\BaseController::saldoCuentaCliente(2));
+        $this->assertTrue(AsientosHeader::estaCuadrado(1));
     }
 
     public function test_abono_con_mora_gastos_seguro_interes_y_capital_en_orden()
