@@ -74,9 +74,9 @@ class DebitoAutomaticoComponent extends Component
                 if ($valor <= 0 || round(BaseController::saldoCuentaCliente($cuenta->id), 2) < $valor) {
                     throw new \DomainException('Importe inválido o saldo insuficiente.');
                 }
-                $debito = BaseController::descargoAutomaticoCuentaCredito($valor, $cuenta->id, $cuota, $credito);
+                BaseController::descargoAutomaticoCuentaCredito($valor, $cuenta->id, $cuota, $credito);
                 $pago = BaseController::pagoAutomaticoLetraCredito($valor, $cuota, $interes, $credito);
-                $resultado = \App\Models\AsientosHeader::recalcularAsientos($debito->id);
+                $resultado = \App\Models\AsientosHeader::recalcularAsientos($pago->id);
                 if ($resultado['code'] !== '200') {
                     throw new \DomainException($resultado['msg']);
                 }
@@ -84,11 +84,9 @@ class DebitoAutomaticoComponent extends Component
             });
             $revision = !empty($resultado['warning']);
             $color = $revision ? 'warning' : 'success';
-            $mensaje = isset($resultado['egreso_id'], $resultado['ingreso_id'])
-                ? "Pago realizado. DEA #{$resultado['egreso_id']} y PCA #{$resultado['ingreso_id']}."
-                : 'Débito automático realizado correctamente.';
+            $mensaje = 'Pago realizado. ' . $resultado['msg'];
             if ($revision) {
-                $mensaje .= " Revisa el asiento PCA en /asientos. No repitas el débito.";
+                $mensaje .= " Revisa /asientos. No repitas el débito.";
             }
         } catch (\DomainException $e) {
             $color = 'danger';

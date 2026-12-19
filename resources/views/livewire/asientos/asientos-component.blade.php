@@ -48,6 +48,8 @@
     </div>
     @forelse ($asientosHeader as $a)
         @php
+            $borrador = $a->lineasBorrador();
+            $lineas = $borrador->isNotEmpty() ? $borrador : $a->detalles;
             $debe = (int) round($a->suma_debe * 100);
             $haber = (int) round($a->suma_haber * 100);
             $diferencia = abs($debe - $haber);
@@ -100,13 +102,13 @@
                         </tr>
                     </thead>
                     <tbody>
-                        @forelse ($a->detalles as $det)
+                        @forelse ($lineas as $det)
                             <tr>
                                 <td>
                                     <strong class="me-2">{{ optional($det->planCuentas)->codigo ?? 'Sin cuenta' }}</strong>
                                     {{ optional($det->planCuentas)->nombre ?? 'Cuenta no encontrada' }}
                                     @if (!$det->status)
-                                        <span class="badge bg-secondary">Inactivo</span>
+                                        <span class="badge bg-secondary">{{ $borrador->isNotEmpty() ? 'Borrador' : 'Inactivo' }}</span>
                                     @endif
                                 </td>
                                 <td>{{ optional($det->userCreated)->firstname }} {{ optional($det->userCreated)->lastname }}</td>
@@ -119,8 +121,15 @@
                         @endforelse
                     </tbody>
                     <tfoot>
+                        @if ($borrador->isNotEmpty())
+                            <tr>
+                                <th colspan="3">Total del borrador · Sin contabilizar</th>
+                                <td class="importe">$ {{ number_format($borrador->where('debe_haber', true)->sum('valor'), 2) }}</td>
+                                <td class="importe">$ {{ number_format($borrador->where('debe_haber', false)->sum('valor'), 2) }}</td>
+                            </tr>
+                        @endif
                         <tr>
-                            <th colspan="3" scope="row">Total del asiento</th>
+                            <th colspan="3" scope="row">{{ $borrador->isNotEmpty() ? 'Total contabilizado' : 'Total del asiento' }}</th>
                             <td class="importe">$ {{ number_format($debe / 100, 2) }}</td>
                             <td class="importe">$ {{ number_format($haber / 100, 2) }}</td>
                         </tr>
@@ -279,7 +288,7 @@
                     </div>
                     <button type="button" class="btn btn-default" data-bs-dismiss="modal">Cancelar</button>
                     <button type="submit" class="btn btn-primary" wire:loading.attr="disabled" wire:target="store">
-                        <i class="fas fa-save me-1" aria-hidden="true"></i>Guardar asiento
+                        <i class="fas fa-save me-1" aria-hidden="true"></i>{{ $this->editandoBorrador ? 'Guardar borrador sin contabilizar' : 'Guardar asiento' }}
                     </button>
                 </div>
             </form>

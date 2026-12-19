@@ -72,16 +72,25 @@ class RegularizarDebitoAutomatico
                 throw new \DomainException('Existe otro asiento manual, cuadrado o ambiguo. No se puede sustituir.');
             }
             $planes = AsientoDebitoAutomatico::preparar($dea, $pca, $cuota, $credito);
-            [$config, $lineas, $haber] = $planes['PCA'];
+            [$config, $lineas, $haber, $gastoPendiente] = $planes['PCA'];
+            [$plantillaDea, $lineasDea, , $avisoDea] = $planes['DEA'];
             $debe = (int) round($dea->valor_movimiento * 100);
             $texto = "El PCA #$pca->id no tiene cuota ni crédito. Se vinculará al DEA #$dea->id, crédito #$credito->id, cuota $cuota->numero_cuota (ID $cuota->id). ";
             if ($anterior) {
                 $texto .= "Se desactivará el asiento descuadrado #$anterior->id y sus líneas. ";
             }
-            $texto .= sprintf('Se generará un asiento DEA separado con la contrapartida %s. El asiento PCA #%d tendrá %d líneas. Debe $%.2f, Haber $%.2f, diferencia $%.2f. No se volverá a cobrar.',
-                $planes['codigo_contrapartida'], $id, count($lineas), $debe / 100, $haber / 100, abs($debe - $haber) / 100);
+            $texto .= "Se creará un asiento DEA con " . count($lineasDea) . " líneas. ";
+            if ($avisoDea) {
+                $texto .= $avisoDea . ' ';
+            }
+            $texto .= sprintf('El asiento PCA #%d tendrá %d líneas. Debe $%.2f, Haber $%.2f, diferencia $%.2f. No se volverá a cobrar.',
+                $id, count($lineas), $debe / 100, $haber / 100, abs($debe - $haber) / 100);
+            if ($gastoPendiente) {
+                $texto .= ' ' . $gastoPendiente;
+            }
             $detallePrevio = $anterior ? $anterior->detalles()->lockForUpdate()->get()->toArray() : [];
-            $firma = hash_hmac('sha256', serialize([$empresa, Auth::id(), $texto, $config->id, $lineas, $planes['DEA'][0]->id, $planes['DEA'][1], $detallePrevio,
+            $firma = hash_hmac('sha256', serialize([$empresa, Auth::id(), $texto, $config->id, $lineas, $config->concepto_id,
+                $plantillaDea->id, $plantillaDea->concepto_id, $lineasDea, $detallePrevio,
                 $asiento->getAttributes(), optional($anterior)->updated_at, $dea->getAttributes(), $pca->getAttributes()]), config('app.key'));
             if ($confirmacion === null) {
                 return ['id' => $id, 'texto' => $texto, 'firma' => $firma];
@@ -97,7 +106,7 @@ class RegularizarDebitoAutomatico
             $pca->credit_folder_details_id = $cuota->id;
             $pca->credit_folder_header_id = $credito->id;
             $pca->saveOrFail();
-            $resultado = AsientosHeader::recalcularAsientos($dea->id);
+            $resultado = AsientosHeader::recalcularAsientos($pca->id);
             if ($resultado['code'] !== '200' || !empty($resultado['skipped']) || !$asiento->detalles()->exists()) {
                 throw new \DomainException($resultado['msg']);
             }

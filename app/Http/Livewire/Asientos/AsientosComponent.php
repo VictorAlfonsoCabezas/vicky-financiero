@@ -239,7 +239,7 @@ class AsientosComponent extends Component
                     'mensaje' => $mensaje
                 ];
             } else {
-                $header = AsientosHeader::find($this->id_seleccionado);
+                $header = AsientosHeader::where('company_id', Auth::user()->company_id)->findOrFail($this->id_seleccionado);
                 $color = 'warning';
                 $mensaje = 'Se modificó correctamete el Asiento Manual';
                 $data = [
@@ -247,6 +247,27 @@ class AsientosComponent extends Component
                     'color' => $color,
                     'mensaje' => $mensaje
                 ];
+            }
+            if ($header->detalle_borrador) {
+                // Guardar una revisión no debe contabilizar por segunda vez el pago.
+                $header->detalle_borrador = collect($this->asientos)->map(function ($fila) {
+                    return [
+                        'plan_cuentas_id' => $fila['cuenta_id'],
+                        'sedes_centro_costos_id' => $fila['sedes_centro_costos'] ?: null,
+                        'debe_haber' => (bool) $fila['debe_haber'],
+                        'valor' => round((float) ($fila['debe_haber'] ? $fila['debe'] : $fila['haber']), 2),
+                    ];
+                })->values()->all();
+                $header->fecha_contable = $this->fecha;
+                $header->concepto_id = $this->concepto_id;
+                $header->descripcion = strpos($this->descripcion, '[PENDIENTE CONTABLE]') === 0
+                    ? $this->descripcion : mb_substr('[PENDIENTE CONTABLE] DEA en borrador | ' . $this->descripcion, 0, 255);
+                $header->manual = true;
+                $header->saveOrFail();
+                $data['mensaje'] = 'Borrador DEA guardado sin contabilizar.';
+                $this->dispatchBrowserEvent('alerta', $data);
+                $this->dispatchBrowserEvent('closeModal');
+                return;
             }
             $header->manual = true;
             $header->fecha_contable = $this->fecha;
@@ -276,6 +297,10 @@ class AsientosComponent extends Component
 
             if (!AsientosHeader::estaCuadrado($header->id)) {
                 AsientosHeader::advertirDescuadre($header);
+            } elseif (strpos($header->descripcion, '[PENDIENTE CONTABLE] Gastos administrativos pendientes de asignar al Haber:') === 0
+                || strpos($header->descripcion, '[PENDIENTE CONTABLE] DEA pendiente:') === 0) {
+                $header->descripcion = explode(' | ', $header->descripcion, 2)[1] ?? $header->descripcion;
+                $header->saveOrFail();
             }
 
             $this->dispatchBrowserEvent('alerta', $data);
@@ -283,17 +308,26 @@ class AsientosComponent extends Component
         });
     }
 
+    public function getEditandoBorradorProperty()
+    {
+        return $this->id_seleccionado && optional(AsientosHeader::where('company_id', Auth::user()->company_id)
+            ->find($this->id_seleccionado))->detalle_borrador;
+    }
+
     public function abrirModal($id)
     {
         $this->id_seleccionado = $id;
         $this->limpiarFormulario();
         if ($this->id_seleccionado !== 0) {
-            $header = AsientosHeader::find($this->id_seleccionado);
+            $header = AsientosHeader::where('company_id', Auth::user()->company_id)->findOrFail($this->id_seleccionado);
             $detalle = AsientosDetalle::where('company_id', Auth::user()->company_id)
                 ->where('asientos_header_id', $this->id_seleccionado)
                 ->orderBy('debe_haber', 'DESC')
                 ->orderBy('id')
                 ->get();
+            if ($header->detalle_borrador) {
+                $detalle = $header->lineasBorrador();
+            }
             $this->concepto_id = $header->concepto_id;
             $this->fecha = date('Y-m-d H:i', strtotime($header->fecha_contable));
             $this->descripcion = $header->descripcion;

@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Log;
 class AsientosHeader extends Model
 {
     protected $table = 'asientos_header';
+    protected $casts = ['detalle_borrador' => 'array'];
     protected $fillable = [
         'company_id',
         'manual',
@@ -48,6 +49,18 @@ class AsientosHeader extends Model
     public function company()
     {
         return $this->belongsTo('App\Models\Company', 'company_id');
+    }
+
+    public function lineasBorrador()
+    {
+        return collect($this->detalle_borrador)->map(function ($linea) {
+            return new AsientosDetalle($linea + [
+                'asientos_header_id' => $this->id,
+                'fecha_contable' => $this->fecha_contable,
+                'user_created' => $this->user_created,
+                'status' => false,
+            ]);
+        });
     }
 
     public function detalles()

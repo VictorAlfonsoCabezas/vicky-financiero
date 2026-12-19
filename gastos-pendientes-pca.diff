@@ -1,0 +1,186 @@
+diff --git a/app/Http/Livewire/Asientos/AsientosComponent.php b/app/Http/Livewire/Asientos/AsientosComponent.php
+index e1cfad9..3d45ff1 100644
+--- a/app/Http/Livewire/Asientos/AsientosComponent.php
++++ b/app/Http/Livewire/Asientos/AsientosComponent.php
+@@ -276,6 +276,9 @@ class AsientosComponent extends Component
+ 
+             if (!AsientosHeader::estaCuadrado($header->id)) {
+                 AsientosHeader::advertirDescuadre($header);
++            } elseif (strpos($header->descripcion, '[PENDIENTE CONTABLE] Gastos administrativos pendientes de asignar al Haber:') === 0) {
++                $header->descripcion = explode(' | ', $header->descripcion, 2)[1] ?? $header->descripcion;
++                $header->saveOrFail();
+             }
+ 
+             $this->dispatchBrowserEvent('alerta', $data);
+diff --git a/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php b/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php
+index bd37173..6bb0e63 100644
+--- a/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php
++++ b/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php
+@@ -87,6 +87,9 @@ class DebitoAutomaticoComponent extends Component
+             $mensaje = isset($resultado['asiento_id'])
+                 ? "Pago realizado. Asiento PCA #{$resultado['asiento_id']}."
+                 : 'Débito automático realizado correctamente.';
++            if (!empty($resultado['gasto_pendiente'])) {
++                $mensaje .= ' ' . $resultado['gasto_pendiente'];
++            }
+             if ($revision) {
+                 $mensaje .= " Revisa el asiento PCA en /asientos. No repitas el débito.";
+             }
+diff --git a/app/Services/AsientoDebitoAutomatico.php b/app/Services/AsientoDebitoAutomatico.php
+index 6fe230d..ae548cd 100644
+--- a/app/Services/AsientoDebitoAutomatico.php
++++ b/app/Services/AsientoDebitoAutomatico.php
+@@ -58,8 +58,15 @@ class AsientoDebitoAutomatico
+                 }
+ 
+                 $plan = self::preparar($dea, $pca, $cuota, $credito);
++                $gastoPendiente = $plan[3];
++                if ($gastoPendiente && $previo && !$previo->pendiente_contable && $previo->detalles()->exists()) {
++                    throw new \DomainException('Falta la cuenta de gastos administrativos en PCA. Se conservó el asiento anterior.');
++                }
+                 $asiento = self::guardar($pca, $previo, $plan,
+                     "PCA $pca->code · Pago automático · Cuota $cuota->numero_cuota · DEA $dea->code");
++                if ($gastoPendiente) {
++                    return AsientosHeader::advertirRevision($asiento, $gastoPendiente) + ['gasto_pendiente' => $gastoPendiente];
++                }
+                 if (!AsientosHeader::estaCuadrado($asiento->id)) {
+                     return AsientosHeader::advertirDescuadre($asiento);
+                 }
+@@ -109,9 +116,9 @@ class AsientoDebitoAutomatico
+         TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
+         // DEA registra el retiro. La plantilla de PCA define ambos lados del asiento.
+         $pago = self::plantilla($empresa, $pca->type_transaction_id);
+-        [$lineas, $haberCentavos] = self::distribuir($cuota, $credito->cuotas_pagar * 30,
++        [$lineas, $haberCentavos, $gastoPendiente] = self::distribuir($cuota, $credito->cuotas_pagar * 30,
+             self::cuentas($pago, true), self::cuentas($pago, false));
+-        return [$pago, $lineas, $haberCentavos];
++        return [$pago, $lineas, $haberCentavos, $gastoPendiente];
+     }
+ 
+     private static function plantilla($empresa, $tipo)
+@@ -142,6 +149,7 @@ class AsientoDebitoAutomatico
+         $ahorro = $debe->first()->id;
+         $lineas = [['plan_cuentas_id' => $ahorro, 'debe_haber' => true, 'valor' => $total / 100]];
+         $suma = 0;
++        $gastoPendiente = null;
+         foreach (['capital_amortizado', 'interes_periodo', 'interes_mora', 'fondo_desgravamen', 'valor_gasto'] as $campo) {
+             $centavos = (int) round(($cuota->{$campo} ?? 0) * 100);
+             if (!$centavos) {
+@@ -152,6 +160,10 @@ class AsientoDebitoAutomatico
+                     && ($campo !== 'capital_amortizado' || ($plan->tiempo_inicio !== null && $dias >= $plan->tiempo_inicio
+                         && ($plan->tiempo_fin === null || $dias <= $plan->tiempo_fin)));
+             });
++            if ($campo === 'valor_gasto' && $centavos > 0 && $opciones->isEmpty()) {
++                $gastoPendiente = sprintf('Gastos administrativos pendientes de asignar al Haber: $%.2f.', $centavos / 100);
++                continue;
++            }
+             if ($centavos < 0 || $opciones->count() !== 1 || $opciones->first()->id == $ahorro) {
+                 throw new \DomainException("Revisa el importe y la cuenta PCA de $campo para $dias días.");
+             }
+@@ -161,6 +173,6 @@ class AsientoDebitoAutomatico
+         if ($suma <= 0) {
+             throw new \DomainException('La cuota no tiene importes para registrar en el Haber.');
+         }
+-        return [$lineas, $suma];
++        return [$lineas, $suma, $gastoPendiente];
+     }
+ }
+diff --git a/app/Services/RegularizarDebitoAutomatico.php b/app/Services/RegularizarDebitoAutomatico.php
+index e06dc3a..f6edece 100644
+--- a/app/Services/RegularizarDebitoAutomatico.php
++++ b/app/Services/RegularizarDebitoAutomatico.php
+@@ -71,7 +71,7 @@ class RegularizarDebitoAutomatico
+                 || $anterior->manual || $anterior->adicional_ahorro || AsientosHeader::estaCuadrado($anterior->id)))) {
+                 throw new \DomainException('Existe otro asiento manual, cuadrado o ambiguo. No se puede sustituir.');
+             }
+-            [$config, $lineas, $haber] = AsientoDebitoAutomatico::preparar($dea, $pca, $cuota, $credito);
++            [$config, $lineas, $haber, $gastoPendiente] = AsientoDebitoAutomatico::preparar($dea, $pca, $cuota, $credito);
+             $debe = (int) round($dea->valor_movimiento * 100);
+             $texto = "El PCA #$pca->id no tiene cuota ni crédito. Se vinculará al DEA #$dea->id, crédito #$credito->id, cuota $cuota->numero_cuota (ID $cuota->id). ";
+             if ($anterior) {
+@@ -79,6 +79,9 @@ class RegularizarDebitoAutomatico
+             }
+             $texto .= sprintf('DEA conservará el retiro sin asiento adicional. El asiento PCA #%d tendrá %d líneas. Debe $%.2f, Haber $%.2f, diferencia $%.2f. No se volverá a cobrar.',
+                 $id, count($lineas), $debe / 100, $haber / 100, abs($debe - $haber) / 100);
++            if ($gastoPendiente) {
++                $texto .= ' ' . $gastoPendiente;
++            }
+             $detallePrevio = $anterior ? $anterior->detalles()->lockForUpdate()->get()->toArray() : [];
+             $firma = hash_hmac('sha256', serialize([$empresa, Auth::id(), $texto, $config->id, $lineas, $config->concepto_id, $detallePrevio,
+                 $asiento->getAttributes(), optional($anterior)->updated_at, $dea->getAttributes(), $pca->getAttributes()]), config('app.key'));
+diff --git a/tests/Feature/AsientoDebitoAutomaticoTest.php b/tests/Feature/AsientoDebitoAutomaticoTest.php
+index 92c94e3..cb8fa60 100644
+--- a/tests/Feature/AsientoDebitoAutomaticoTest.php
++++ b/tests/Feature/AsientoDebitoAutomaticoTest.php
+@@ -266,13 +266,40 @@ class AsientoDebitoAutomaticoTest extends TestCase
+         }
+         $this->assertEquals($antes, DB::table('asientos_detalle')->get());
+     }
++    public function test_gasto_sin_cuenta_queda_pendiente_y_se_completa_sin_repetir_el_pago()
++    {
++        DB::statement('ALTER TABLE credit_folder_details ADD COLUMN valor_gasto');
++        DB::table('credit_folder_headers')->update(['cuotas_pagar'=>6]);
++        DB::table('plan_cuentas')->where('id',2)->update(['tiempo_inicio'=>91,'tiempo_fin'=>180]);
++        DB::table('credit_folder_details')->update(['numero_cuota'=>1,'valor_pagado'=>64.26,
++            'capital_amortizado'=>48.76,'interes_periodo'=>3,'interes_mora'=>0,'valor_gasto'=>12.50]);
++        DB::table('customer_movimientos')->update(['valor_movimiento'=>64.26]);
++        $r = AsientosHeader::recalcularAsientos(2);
++        $this->assertSame('200', $r['code']);
++        $this->assertTrue($r['warning']);
++        $this->assertStringContainsString('$12.50', $r['gasto_pendiente']);
++        $this->assertTrue(AsientosHeader::find(1)->pendiente_contable);
++        $this->assertEquals(['debe'=>64.26,'haber'=>51.76], AsientosHeader::totales(1));
++        DB::statement("INSERT INTO plan_cuentas VALUES (8,1,'5.4.90.01',null,null,null,1)");
++        DB::statement("INSERT INTO config_plan_detalle VALUES (11,1,2,8,0,'credit_folder_details_id','valor_gasto',1)");
++        $this->assertSame('200', AsientosHeader::recalcularAsientos(2)['code']);
++        $this->assertFalse(AsientosHeader::find(1)->pendiente_contable);
++        $this->assertEquals(['debe'=>64.26,'haber'=>64.26], AsientosHeader::totales(1));
++        $this->assertEquals(12.50, DB::table('asientos_detalle')->where('plan_cuentas_id',8)->value('valor'));
++        DB::table('config_plan_detalle')->where('id',11)->update(['status'=>0]);
++        $this->assertSame('204', AsientosHeader::recalcularAsientos(1)['code']);
++        $this->assertTrue(AsientosHeader::estaCuadrado(1));
++        $this->assertEquals(1, AsientosHeader::count());
++        $this->assertEquals(2, CustomerMovimiento::count());
++    }
++
+     public function importesCuota()
+     {
+-        return [[150, 179.24], [149.99, 179.23], [162.50, 191.74]];
++        return [[150, 179.24], [149.99, 179.23], [162.50, 191.74], [137.50, 166.74, 12.50]];
+     }
+ 
+     /** @dataProvider importesCuota */
+-    public function test_pago_completo_revierte_si_falla_la_configuracion_y_no_cobra_dos_veces($capital, $haber)
++    public function test_pago_completo_revierte_si_falla_la_configuracion_y_no_cobra_dos_veces($capital, $haber, $gasto = 0)
+     {
+         DB::table('customer_movimientos')->delete();
+         // IDs distintos para detectar si se intercambian el crédito y la cuota.
+@@ -284,7 +311,7 @@ class AsientoDebitoAutomaticoTest extends TestCase
+             'type_transactions' => 'action, name, description',
+             'customer_movimientos' => 'customer_code, afecta, customer_address, customer_telefono, type_transaction_action, saldo_general, observation, user_created_id',
+             'credit_folder_headers' => 'status, total_pagando, updated_at',
+-            'credit_folder_details' => 'valor_cuota, valor_final, obervation_pago, date_pay, hour_pay, user_pay_id, updated_at',
++            'credit_folder_details' => 'valor_gasto, valor_cuota, valor_final, obervation_pago, date_pay, hour_pay, user_pay_id, updated_at',
+         ] as $tabla => $campos) {
+             foreach (explode(', ', $campos) as $campo) {
+                 DB::statement("ALTER TABLE $tabla ADD COLUMN $campo");
+@@ -315,7 +342,7 @@ class AsientoDebitoAutomaticoTest extends TestCase
+         $this->mock(\Illuminate\Contracts\Debug\ExceptionHandler::class, function ($mock) {
+             $mock->shouldReceive('report')->andReturnUsing(function ($e) { throw $e; });
+         });
+-        DB::table('credit_folder_details')->update(['capital_amortizado' => $capital]);
++        DB::table('credit_folder_details')->update(['capital_amortizado' => $capital, 'valor_gasto' => $gasto]);
+         $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
+         DB::table('plan_cuentas')->where('id',2)->update(['status'=>0]);
+         $modulo->debitoAutomatico(1,1,false);
+@@ -341,6 +368,10 @@ class AsientoDebitoAutomaticoTest extends TestCase
+         $this->assertEquals(['debe'=>179.24,'haber'=>$haber], AsientosHeader::totales(1));
+         $alerta = $modulo->getDispatchQueue()[1]['data'];
+         $this->assertSame($haber == 179.24 ? 'success' : 'warning', $alerta['color']);
++        if ($gasto) {
++            $this->assertTrue(AsientosHeader::first()->pendiente_contable);
++            $this->assertStringContainsString('$12.50', $alerta['mensaje']);
++        }
+         if ($haber != 179.24) {
+             $this->assertStringContainsString('Pago realizado', $alerta['mensaje']);
+             $this->assertTrue(AsientosHeader::recalcularAsientos(2)['warning']);

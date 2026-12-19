@@ -49,31 +49,48 @@ class AsientoDebitoAutomatico
                     }
                 }
 
-                $planes = self::preparar($dea, $pca, $cuota, $credito);
                 $existentes = AsientosHeader::where('company_id', $empresa)->where('status', true)
                     ->whereIn('customer_movimiento_id', $par->pluck('id'))->lockForUpdate()->get();
                 $porMovimiento = $existentes->keyBy('customer_movimiento_id');
                 if ($existentes->count() !== $porMovimiento->count()) {
-                    throw new \DomainException('Hay asientos duplicados para el mismo movimiento.');
+                    throw new \DomainException('Hay asientos duplicados. Revisa el historial antes de recalcular.');
                 }
                 foreach ($existentes as $previo) {
-                    if ($previo->manual || $previo->adicional_ahorro) {
-                        throw new \DomainException('Hay asientos previos que requieren conciliación manual.');
-                    }
-                    if (strpos($previo->descripcion, 'DÉBITO AUTOMÁTICO · DEA ') === 0) {
-                        throw new \DomainException('El asiento histórico ya consolida DEA y PCA. Requiere revisión antes de separarlo.');
+                    if (($previo->manual && $previo->customer_movimiento_id == $origen->id) || $previo->adicional_ahorro || strpos($previo->descripcion, 'DÉBITO AUTOMÁTICO · DEA ') === 0) {
+                        throw new \DomainException('Hay asientos manuales o consolidados que requieren revisión.');
                     }
                 }
 
-                $egreso = self::guardar($dea, $porMovimiento->get($dea->id), $planes['DEA'],
-                    "DEA $dea->code · Débito automático · Cuota $cuota->numero_cuota");
-                $ingreso = self::guardar($pca, $porMovimiento->get($pca->id), $planes['PCA'],
-                    "PCA $pca->code · Pago automático · Cuota $cuota->numero_cuota");
-                $ids = ['egreso_id' => $egreso->id, 'ingreso_id' => $ingreso->id];
-                if (!AsientosHeader::estaCuadrado($ingreso->id)) {
-                    return AsientosHeader::advertirDescuadre($ingreso) + $ids;
+                $planes = self::preparar($dea, $pca, $cuota, $credito);
+                $resultado = ['code'=>'200'];
+                $avisos = [];
+                foreach (['DEA'=>$dea, 'PCA'=>$pca] as $tipo=>$movimiento) {
+                    $previo = $porMovimiento->get($movimiento->id);
+                    // Al recalcular un movimiento, conservar el asiento ya existente del otro.
+                    if ($previo && $movimiento->id != $origen->id) {
+                        $resultado[$tipo] = $previo->id;
+                        continue;
+                    }
+                    $plan = $planes[$tipo];
+                    $pendiente = $plan[3];
+                    if ($pendiente && $previo && (!$plan[1] || !$previo->pendiente_contable) && $previo->detalles()->exists()) {
+                        throw new \DomainException("Revisa la configuración de $tipo. Se conservó el asiento anterior.");
+                    }
+                    $asiento = self::guardar($movimiento, $previo, $plan,
+                        "$tipo $movimiento->code · $movimiento->type_transaction_name · Cuota $cuota->numero_cuota");
+                    $resultado[$tipo] = $asiento->id;
+                    if ($pendiente) {
+                        AsientosHeader::advertirRevision($asiento, $pendiente);
+                        $avisos[] = "$tipo #$asiento->id: $pendiente";
+                    } elseif (!AsientosHeader::estaCuadrado($asiento->id)) {
+                        AsientosHeader::advertirDescuadre($asiento);
+                        $avisos[] = "$tipo #$asiento->id descuadrado.";
+                    }
                 }
-                return ['code' => '200', 'msg' => "Asientos DEA #$egreso->id y PCA #$ingreso->id cuadrados."] + $ids;
+                $resultado['asiento_id'] = $resultado[$origen->id == $dea->id ? 'DEA' : 'PCA'];
+                $resultado['warning'] = !empty($avisos);
+                $resultado['msg'] = "DEA #{$resultado['DEA']} y PCA #{$resultado['PCA']}." . ($avisos ? ' ' . implode(' ', $avisos) : '');
+                return $resultado;
             });
         } catch (\DomainException $e) {
             return ['code' => '204', 'msg' => $e->getMessage()];
@@ -85,6 +102,10 @@ class AsientoDebitoAutomatico
         [$config, $lineas, $haberCentavos] = $plan;
         $empresa = $movimiento->company_id;
         $asiento = $asiento ?: new AsientosHeader();
+        // Solo al recalcular un borrador anterior. Los pagos nuevos no requieren esa columna.
+        if ($asiento->detalle_borrador) {
+            $asiento->detalle_borrador = null;
+        }
         $asiento->fill([
             'company_id' => $empresa, 'manual' => false, 'status' => true,
             'fecha_contable' => $movimiento->date_created . ' ' . $movimiento->hour_created,
@@ -117,60 +138,38 @@ class AsientoDebitoAutomatico
         $cuenta = CustomerTipoAhorros::where('company_id', $empresa)->where('customer_id', $credito->customer_id)
             ->findOrFail($dea->customer_tipo_ahorro_id);
         TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
-        $config = self::plantilla($empresa, $dea->type_transaction_id);
-        $pago = self::plantilla($empresa, $pca->type_transaction_id);
-        $desglose = self::cuentas($pago, false);
-        $puente = self::contrapartida($config, $pago, $desglose);
-        [$lineas, $haberCentavos] = self::distribuir($cuota, $credito->cuotas_pagar * 30,
-            self::cuentas($config, true), $desglose);
-        if (in_array($puente->id, array_column($lineas, 'plan_cuentas_id'))) {
-            throw new \DomainException('La contrapartida debe ser distinta de las cuentas de ahorro y del desglose del crédito.');
+        $plantillas = [];
+        foreach (['DEA'=>$dea, 'PCA'=>$pca] as $tipo=>$movimiento) {
+            $configs = ConfigPlanHeader::where('company_id', $empresa)
+                ->where('type_transaction_id', $movimiento->type_transaction_id)->where('status', true)->get();
+            if ($configs->count() !== 1) {
+                throw new \DomainException("Configura una única plantilla activa de $tipo en /configuracion-cuenta.");
+            }
+            $plantillas[$tipo] = $configs->first();
         }
-
-        $total = (int) round($cuota->valor_pagado * 100);
-        $contrapartida = ['plan_cuentas_id' => $puente->id, 'valor' => $total / 100];
-        $ahorro = array_shift($lineas);
-        array_unshift($lineas, $contrapartida + ['debe_haber' => true]);
-        return [
-            'DEA' => [$config, [$ahorro, $contrapartida + ['debe_haber' => false]], $total],
-            'PCA' => [$pago, $lineas, $haberCentavos],
-            'codigo_contrapartida' => $puente->codigo,
-        ];
-    }
-
-    private static function contrapartida($dea, $pca, $desglose)
-    {
-        $haber = self::cuentas($dea, false);
-        $debe = self::cuentas($pca, true)->where('campo_foraneo', 'valor_movimiento');
-        $comunes = $haber->where('campo_foraneo', 'valor_movimiento')->whereIn('id', $debe->pluck('id'));
-        if ($comunes->count() === 1 && $debe->where('id', $comunes->first()->id)->count() === 1) {
-            return $comunes->first();
+        $planes = [];
+        $haberPca = self::cuentas($plantillas['PCA'], false);
+        foreach ($plantillas as $tipo => $config) {
+            $debe = self::cuentas($config, true);
+            $haber = $tipo === 'PCA' ? $haberPca : self::cuentas($config, false);
+            $genericas = $haber->where('campo_foraneo', 'valor_movimiento');
+            $desglosarDea = $tipo === 'DEA' && $genericas->isNotEmpty() && $haber->count() > 1;
+            if ($desglosarDea) {
+                // Solo inferir el rubro cuando la misma cuenta tiene un origen inequívoco.
+                foreach ($genericas as $cuenta) {
+                    $origen = $haberPca->where('id', $cuenta->id);
+                    if ($origen->count() !== 1 || $origen->first()->campo_foraneo !== 'credit_folder_details_id') {
+                        throw new \DomainException("Define el origen de la cuenta $cuenta->codigo en el Haber de DEA en /configuracion-cuenta.");
+                    }
+                    $cuenta->campo_foraneo = 'credit_folder_details_id';
+                    $cuenta->campo = $origen->first()->campo;
+                }
+            }
+            // Cada plantilla registra su propio desglose, incluso si comparte cuentas con la otra.
+            [$lineas, $suma, $pendiente] = self::distribuir($tipo, $cuota, $credito->cuotas_pagar * 30, $debe, $haber);
+            $planes[$tipo] = [$config, $lineas, $suma, $pendiente];
         }
-
-        // En plantillas antiguas, DEA repite el desglose de PCA. Contabilizarlo
-        // solo en el ingreso y compensar el egreso con la misma cuenta del Debe.
-        $componentes = $desglose->where('campo_foraneo', 'credit_folder_details_id')
-            ->filter(function ($linea) { return !empty($linea->campo); })->pluck('id');
-        $repiteDesglose = $haber->isNotEmpty()
-            && $haber->pluck('id')->duplicates()->isEmpty()
-            && $haber->pluck('id')->diff($componentes)->isEmpty()
-            && $componentes->diff($haber->pluck('id'))->isEmpty();
-        if ($comunes->isEmpty() && $repiteDesglose && $debe->count() === 1
-            && !$componentes->contains($debe->first()->id)) {
-            return $debe->first();
-        }
-
-        throw new \DomainException('Revisa /configuracion-cuenta. No se pudo identificar una contrapartida única para DEA y PCA. Verifica las cuentas activas sin banco con origen valor_movimiento.');
-    }
-
-    private static function plantilla($empresa, $tipo)
-    {
-        $configs = ConfigPlanHeader::where('company_id', $empresa)->where('type_transaction_id', $tipo)
-            ->where('status', true)->get();
-        if ($configs->count() !== 1) {
-            throw new \DomainException('Configura una plantilla activa para DEA y otra para PCA.');
-        }
-        return $configs->first();
+        return $planes;
     }
 
     private static function cuentas($config, $debe)
@@ -182,15 +181,23 @@ class AsientoDebitoAutomatico
             ->get(['p.id', 'p.codigo', 'p.tiempo_inicio', 'p.tiempo_fin', 'd.campo', 'd.campo_foraneo']);
     }
 
-    private static function distribuir($cuota, int $dias, $debe, $haber): array
+    private static function distribuir($tipo, $cuota, int $dias, $debe, $haber): array
     {
         $total = (int) round($cuota->valor_pagado * 100);
         if ($total <= 0 || count($debe) !== 1 || $debe->first()->campo_foraneo !== 'valor_movimiento') {
-            throw new \DomainException('Revisa el importe y la cuenta de ahorro del Debe de DEA en /configuracion-cuenta.');
+            throw new \DomainException("Revisa el importe y la cuenta del Debe de $tipo en /configuracion-cuenta.");
         }
         $ahorro = $debe->first()->id;
         $lineas = [['plan_cuentas_id' => $ahorro, 'debe_haber' => true, 'valor' => $total / 100]];
+        if ($haber->count() === 1 && $haber->first()->campo_foraneo === 'valor_movimiento') {
+            if ($haber->first()->id == $ahorro) {
+                throw new \DomainException("El Debe y el Haber de $tipo usan la misma cuenta.");
+            }
+            $lineas[] = ['plan_cuentas_id' => $haber->first()->id, 'debe_haber' => false, 'valor' => $total / 100];
+            return [$lineas, $total, null];
+        }
         $suma = 0;
+        $gastoPendiente = null;
         foreach (['capital_amortizado', 'interes_periodo', 'interes_mora', 'fondo_desgravamen', 'valor_gasto'] as $campo) {
             $centavos = (int) round(($cuota->{$campo} ?? 0) * 100);
             if (!$centavos) {
@@ -201,8 +208,12 @@ class AsientoDebitoAutomatico
                     && ($campo !== 'capital_amortizado' || ($plan->tiempo_inicio !== null && $dias >= $plan->tiempo_inicio
                         && ($plan->tiempo_fin === null || $dias <= $plan->tiempo_fin)));
             });
+            if ($campo === 'valor_gasto' && $centavos > 0 && $opciones->isEmpty()) {
+                $gastoPendiente = sprintf('Gastos administrativos pendientes de asignar al Haber: $%.2f.', $centavos / 100);
+                continue;
+            }
             if ($centavos < 0 || $opciones->count() !== 1 || $opciones->first()->id == $ahorro) {
-                throw new \DomainException("Revisa el importe y la cuenta PCA de $campo para $dias días.");
+                throw new \DomainException("Revisa el importe y la cuenta $tipo de $campo para $dias días.");
             }
             $lineas[] = ['plan_cuentas_id' => $opciones->first()->id, 'debe_haber' => false, 'valor' => $centavos / 100];
             $suma += $centavos;
@@ -210,6 +221,6 @@ class AsientoDebitoAutomatico
         if ($suma <= 0) {
             throw new \DomainException('La cuota no tiene importes para registrar en el Haber.');
         }
-        return [$lineas, $suma];
+        return [$lineas, $suma, $gastoPendiente];
     }
 }

@@ -353,22 +353,28 @@ class TodosModulosComponent extends Component
     {
         $sumDebe = "(SELECT COALESCE(SUM(valor), 0) FROM asientos_detalle WHERE asientos_detalle.asientos_header_id = asientos_header.id AND asientos_detalle.company_id = asientos_header.company_id AND asientos_detalle.status = 1 AND asientos_detalle.debe_haber = 1)";
         $sumHaber = "(SELECT COALESCE(SUM(valor), 0) FROM asientos_detalle WHERE asientos_detalle.asientos_header_id = asientos_header.id AND asientos_detalle.company_id = asientos_header.company_id AND asientos_detalle.status = 1 AND asientos_detalle.debe_haber = 0)";
-        // El PCA comparte el asiento de su DEA. Mantener visibles ambos movimientos.
-        $pares = DB::table('customer_movimientos as pca')
-            ->join('type_transactions as tp', 'tp.id', '=', 'pca.type_transaction_id')
-            ->join('customer_movimientos as dea', function ($join) {
+        // Enlazar el movimiento sin asiento al de su par, conservando los históricos
+        // con asiento en DEA y las operaciones antiguas con dos asientos propios.
+        $pares = DB::table('customer_movimientos as origen')
+            ->join('type_transactions as tipo', 'tipo.id', '=', 'origen.type_transaction_id')
+            ->join('customer_movimientos as par', function ($join) {
                 foreach (['company_id', 'customer_id', 'credit_folder_details_id', 'credit_folder_header_id', 'date_created', 'valor_movimiento'] as $campo) {
-                    $join->on('dea.' . $campo, '=', 'pca.' . $campo);
+                    $join->on('par.' . $campo, '=', 'origen.' . $campo);
                 }
             })
-            ->join('type_transactions as td', 'td.id', '=', 'dea.type_transaction_id')
-            ->join('asientos_header as consolidado', 'consolidado.customer_movimiento_id', '=', 'dea.id')
-            ->where('pca.company_id', $companyId)->where('pca.status', 1)->where('dea.status', 1)
-            ->where('tp.name_corto', 'PCA')->where('td.name_corto', 'DEA')
-            ->where('consolidado.company_id', $companyId)->where('consolidado.status', 1)
-            ->where('consolidado.descripcion', 'like', 'DÉBITO AUTOMÁTICO · DEA %')
-            ->whereBetween('pca.date_created', [$fechaInicio, $fechaFin])
-            ->selectRaw('pca.id as pago_id, MIN(dea.id) as debito_id')->groupBy('pca.id')->havingRaw('COUNT(*) = 1');
+            ->join('type_transactions as otro', 'otro.id', '=', 'par.type_transaction_id')
+            ->join('asientos_header as compartido', 'compartido.customer_movimiento_id', '=', 'par.id')
+            ->where('origen.company_id', $companyId)->where('origen.status', 1)->where('par.status', 1)
+            ->where('compartido.company_id', $companyId)->where('compartido.status', 1)
+            ->where('tipo.name_corto', 'PCA')->where('otro.name_corto', 'DEA')
+            ->where('compartido.descripcion', 'like', 'DÉBITO AUTOMÁTICO · DEA %')
+            ->whereNotExists(function ($q) {
+                $q->selectRaw('1')->from('asientos_header as propio')
+                    ->whereColumn('propio.company_id', 'origen.company_id')
+                    ->whereColumn('propio.customer_movimiento_id', 'origen.id')->where('propio.status', 1);
+            })
+            ->whereBetween('origen.date_created', [$fechaInicio, $fechaFin])
+            ->selectRaw('origen.id as origen_id, MIN(par.id) as par_id')->groupBy('origen.id')->havingRaw('COUNT(*) = 1');
         $movimientos = CustomerMovimiento::select(
             'customer_movimientos.id',
             'customer_movimientos.date_created',
@@ -383,9 +389,9 @@ class TodosModulosComponent extends Component
             DB::raw($sumHaber . ' as suma_haber'),
             DB::raw("CASE WHEN asientos_header.adicional_ahorro = 1 THEN 'ADICIONAL' ELSE 'MODULO' END as origen"),
             'customer_movimientos.type_transaction_id'
-        )->leftJoinSub($pares, 'pares', 'pares.pago_id', '=', 'customer_movimientos.id')
+        )->leftJoinSub($pares, 'pares', 'pares.origen_id', '=', 'customer_movimientos.id')
             ->leftJoin('asientos_header', function ($join) use ($companyId) {
-            $join->on(DB::raw('COALESCE(pares.debito_id, customer_movimientos.id)'), '=', 'asientos_header.customer_movimiento_id')
+            $join->on(DB::raw('COALESCE(pares.par_id, customer_movimientos.id)'), '=', 'asientos_header.customer_movimiento_id')
                 ->where('asientos_header.company_id', $companyId)->where('asientos_header.status', 1);
         })->where('customer_movimientos.company_id', $companyId)
             ->where(function ($query) {

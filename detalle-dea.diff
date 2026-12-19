@@ -1,0 +1,334 @@
+diff --git a/app/Http/Livewire/Asientos/AsientosComponent.php b/app/Http/Livewire/Asientos/AsientosComponent.php
+index 1687366..8131d36 100644
+--- a/app/Http/Livewire/Asientos/AsientosComponent.php
++++ b/app/Http/Livewire/Asientos/AsientosComponent.php
+@@ -239,7 +239,7 @@ class AsientosComponent extends Component
+                     'mensaje' => $mensaje
+                 ];
+             } else {
+-                $header = AsientosHeader::find($this->id_seleccionado);
++                $header = AsientosHeader::where('company_id', Auth::user()->company_id)->findOrFail($this->id_seleccionado);
+                 $color = 'warning';
+                 $mensaje = 'Se modificó correctamete el Asiento Manual';
+                 $data = [
+@@ -248,6 +248,27 @@ class AsientosComponent extends Component
+                     'mensaje' => $mensaje
+                 ];
+             }
++            if ($header->detalle_borrador) {
++                // Guardar una revisión no debe contabilizar por segunda vez el pago.
++                $header->detalle_borrador = collect($this->asientos)->map(function ($fila) {
++                    return [
++                        'plan_cuentas_id' => $fila['cuenta_id'],
++                        'sedes_centro_costos_id' => $fila['sedes_centro_costos'] ?: null,
++                        'debe_haber' => (bool) $fila['debe_haber'],
++                        'valor' => round((float) ($fila['debe_haber'] ? $fila['debe'] : $fila['haber']), 2),
++                    ];
++                })->values()->all();
++                $header->fecha_contable = $this->fecha;
++                $header->concepto_id = $this->concepto_id;
++                $header->descripcion = strpos($this->descripcion, '[PENDIENTE CONTABLE]') === 0
++                    ? $this->descripcion : mb_substr('[PENDIENTE CONTABLE] DEA en borrador | ' . $this->descripcion, 0, 255);
++                $header->manual = true;
++                $header->saveOrFail();
++                $data['mensaje'] = 'Borrador DEA guardado sin contabilizar.';
++                $this->dispatchBrowserEvent('alerta', $data);
++                $this->dispatchBrowserEvent('closeModal');
++                return;
++            }
+             $header->manual = true;
+             $header->fecha_contable = $this->fecha;
+             $header->fecha_creacion = date('Y-m-d H:i:s');
+@@ -287,17 +308,26 @@ class AsientosComponent extends Component
+         });
+     }
+ 
++    public function getEditandoBorradorProperty()
++    {
++        return $this->id_seleccionado && AsientosHeader::where('company_id', Auth::user()->company_id)
++            ->whereKey($this->id_seleccionado)->whereNotNull('detalle_borrador')->exists();
++    }
++
+     public function abrirModal($id)
+     {
+         $this->id_seleccionado = $id;
+         $this->limpiarFormulario();
+         if ($this->id_seleccionado !== 0) {
+-            $header = AsientosHeader::find($this->id_seleccionado);
++            $header = AsientosHeader::where('company_id', Auth::user()->company_id)->findOrFail($this->id_seleccionado);
+             $detalle = AsientosDetalle::where('company_id', Auth::user()->company_id)
+                 ->where('asientos_header_id', $this->id_seleccionado)
+                 ->orderBy('debe_haber', 'DESC')
+                 ->orderBy('id')
+                 ->get();
++            if ($header->detalle_borrador) {
++                $detalle = $header->lineasBorrador();
++            }
+             $this->concepto_id = $header->concepto_id;
+             $this->fecha = date('Y-m-d H:i', strtotime($header->fecha_contable));
+             $this->descripcion = $header->descripcion;
+diff --git a/app/Models/AsientosHeader.php b/app/Models/AsientosHeader.php
+index dbedd9b..4bd283d 100644
+--- a/app/Models/AsientosHeader.php
++++ b/app/Models/AsientosHeader.php
+@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Log;
+ class AsientosHeader extends Model
+ {
+     protected $table = 'asientos_header';
++    protected $casts = ['detalle_borrador' => 'array'];
+     protected $fillable = [
+         'company_id',
+         'manual',
+@@ -50,6 +51,18 @@ class AsientosHeader extends Model
+         return $this->belongsTo('App\Models\Company', 'company_id');
+     }
+ 
++    public function lineasBorrador()
++    {
++        return collect($this->detalle_borrador)->map(function ($linea) {
++            return new AsientosDetalle($linea + [
++                'asientos_header_id' => $this->id,
++                'fecha_contable' => $this->fecha_contable,
++                'user_created' => $this->user_created,
++                'status' => false,
++            ]);
++        });
++    }
++
+     public function detalles()
+     {
+         return $this->hasMany(AsientosDetalle::class, 'asientos_header_id', 'id')
+diff --git a/app/Services/AsientoDebitoAutomatico.php b/app/Services/AsientoDebitoAutomatico.php
+index 534e506..76604a6 100644
+--- a/app/Services/AsientoDebitoAutomatico.php
++++ b/app/Services/AsientoDebitoAutomatico.php
+@@ -102,6 +102,17 @@ class AsientoDebitoAutomatico
+         [$config, $lineas, $haberCentavos] = $plan;
+         $empresa = $movimiento->company_id;
+         $asiento = $asiento ?: new AsientosHeader();
++        // Los informes que suman incluso líneas inactivas no deben incluir el borrador.
++        $borrador = $plan[4] ?? false;
++        if ($borrador && $asiento->exists && $asiento->detalles()->exists()) {
++            throw new \DomainException('DEA ya tiene movimientos contables. Revisa el asiento antes de sustituirlo.');
++        }
++        if (!$lineas && $asiento->detalle_borrador) {
++            throw new \DomainException('Se conservó el borrador DEA anterior. ' . $plan[3]);
++        }
++        if ($borrador || $asiento->detalle_borrador) {
++            $asiento->detalle_borrador = $borrador ? $lineas : null;
++        }
+         $asiento->fill([
+             'company_id' => $empresa, 'manual' => false, 'status' => true,
+             'fecha_contable' => $movimiento->date_created . ' ' . $movimiento->hour_created,
+@@ -110,7 +121,7 @@ class AsientoDebitoAutomatico
+             'config_plan_header_id' => $config->id, 'customer_movimiento_id' => $movimiento->id,
+             'descripcion' => $descripcion,
+         ])->saveOrFail();
+-        if (!$lineas) {
++        if ($borrador || !$lineas) {
+             // Una cabecera pendiente no afecta saldos hasta que se definan sus dos lados.
+             return $asiento;
+         }
+@@ -138,25 +149,48 @@ class AsientoDebitoAutomatico
+         $cuenta = CustomerTipoAhorros::where('company_id', $empresa)->where('customer_id', $credito->customer_id)
+             ->findOrFail($dea->customer_tipo_ahorro_id);
+         TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
+-        $planes = [];
++        $plantillas = [];
+         foreach (['DEA'=>$dea, 'PCA'=>$pca] as $tipo=>$movimiento) {
+             $configs = ConfigPlanHeader::where('company_id', $empresa)
+                 ->where('type_transaction_id', $movimiento->type_transaction_id)->where('status', true)->get();
+             if ($configs->count() !== 1) {
+                 throw new \DomainException("Configura una única plantilla activa de $tipo en /configuracion-cuenta.");
+             }
+-            $config = $configs->first();
++            $plantillas[$tipo] = $configs->first();
++        }
++        $planes = [];
++        $haberPca = self::cuentas($plantillas['PCA'], false);
++        foreach ($plantillas as $tipo => $config) {
+             $debe = self::cuentas($config, true);
+-            $haber = self::cuentas($config, false);
+-            $totales = $haber->where('campo_foraneo', 'valor_movimiento');
+-            if ($tipo === 'DEA' && $totales->isNotEmpty() && $haber->count() > 1) {
+-                $motivo = sprintf('DEA pendiente: %d líneas en el Haber con valor_movimiento. Importe sin contabilizar $%.2f.',
+-                    $totales->count(), $movimiento->valor_movimiento);
+-                $planes[$tipo] = [$config, [], 0, $motivo];
++            $haber = $tipo === 'PCA' ? $haberPca : self::cuentas($config, false);
++            $genericas = $haber->where('campo_foraneo', 'valor_movimiento');
++            $borrador = $tipo === 'DEA' && $genericas->isNotEmpty() && $haber->count() > 1;
++            if ($borrador) {
++                // Solo inferir el rubro cuando la misma cuenta tiene un origen inequívoco.
++                foreach ($genericas as $cuenta) {
++                    $origen = $haberPca->where('id', $cuenta->id);
++                    if ($origen->count() !== 1 || $origen->first()->campo_foraneo !== 'credit_folder_details_id') {
++                        $planes[$tipo] = [$config, [], 0, "DEA pendiente: define el origen de la cuenta $cuenta->codigo en el Haber."];
++                        continue 2;
++                    }
++                    $cuenta->campo_foraneo = 'credit_folder_details_id';
++                    $cuenta->campo = $origen->first()->campo;
++                }
++            }
++            try {
++                [$lineas, $suma, $pendiente] = self::distribuir($tipo, $cuota, $credito->cuotas_pagar * 30, $debe, $haber);
++            } catch (\DomainException $e) {
++                if (!$borrador) {
++                    throw $e;
++                }
++                $planes[$tipo] = [$config, [], 0, $e->getMessage()];
+                 continue;
+             }
+-            [$lineas, $suma, $pendiente] = self::distribuir($tipo, $cuota, $credito->cuotas_pagar * 30, $debe, $haber);
+-            $planes[$tipo] = [$config, $lineas, $suma, $pendiente];
++            if ($borrador) {
++                $pendiente = trim(sprintf('DEA en borrador ($%.2f sin contabilizar). Revisa los orígenes del Haber. %s',
++                    $dea->valor_movimiento, $pendiente));
++            }
++            $planes[$tipo] = [$config, $lineas, $suma, $pendiente, $borrador];
+         }
+         return $planes;
+     }
+diff --git a/database/migrations/2026_12_19_140000_add_detalle_borrador_to_asientos_header.php b/database/migrations/2026_12_19_140000_add_detalle_borrador_to_asientos_header.php
+new file mode 100644
+index 0000000..68accf7
+--- /dev/null
++++ b/database/migrations/2026_12_19_140000_add_detalle_borrador_to_asientos_header.php
+@@ -0,0 +1,22 @@
++<?php
++
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\Schema;
++
++class AddDetalleBorradorToAsientosHeader extends Migration
++{
++    public function up()
++    {
++        Schema::table('asientos_header', function (Blueprint $table) {
++            $table->json('detalle_borrador')->nullable();
++        });
++    }
++
++    public function down()
++    {
++        Schema::table('asientos_header', function (Blueprint $table) {
++            $table->dropColumn('detalle_borrador');
++        });
++    }
++}
+diff --git a/resources/views/livewire/asientos/asientos-component.blade.php b/resources/views/livewire/asientos/asientos-component.blade.php
+index 1e6a595..f840ee6 100644
+--- a/resources/views/livewire/asientos/asientos-component.blade.php
++++ b/resources/views/livewire/asientos/asientos-component.blade.php
+@@ -48,6 +48,8 @@
+     </div>
+     @forelse ($asientosHeader as $a)
+         @php
++            $borrador = $a->lineasBorrador();
++            $lineas = $borrador->isNotEmpty() ? $borrador : $a->detalles;
+             $debe = (int) round($a->suma_debe * 100);
+             $haber = (int) round($a->suma_haber * 100);
+             $diferencia = abs($debe - $haber);
+@@ -100,13 +102,13 @@
+                         </tr>
+                     </thead>
+                     <tbody>
+-                        @forelse ($a->detalles as $det)
++                        @forelse ($lineas as $det)
+                             <tr>
+                                 <td>
+                                     <strong class="me-2">{{ optional($det->planCuentas)->codigo ?? 'Sin cuenta' }}</strong>
+                                     {{ optional($det->planCuentas)->nombre ?? 'Cuenta no encontrada' }}
+                                     @if (!$det->status)
+-                                        <span class="badge bg-secondary">Inactivo</span>
++                                        <span class="badge bg-secondary">{{ $borrador->isNotEmpty() ? 'Borrador' : 'Inactivo' }}</span>
+                                     @endif
+                                 </td>
+                                 <td>{{ optional($det->userCreated)->firstname }} {{ optional($det->userCreated)->lastname }}</td>
+@@ -119,8 +121,15 @@
+                         @endforelse
+                     </tbody>
+                     <tfoot>
++                        @if ($borrador->isNotEmpty())
++                            <tr>
++                                <th colspan="3">Total del borrador · Sin contabilizar</th>
++                                <td class="importe">$ {{ number_format($borrador->where('debe_haber', true)->sum('valor'), 2) }}</td>
++                                <td class="importe">$ {{ number_format($borrador->where('debe_haber', false)->sum('valor'), 2) }}</td>
++                            </tr>
++                        @endif
+                         <tr>
+-                            <th colspan="3" scope="row">Total del asiento</th>
++                            <th colspan="3" scope="row">{{ $borrador->isNotEmpty() ? 'Total contabilizado' : 'Total del asiento' }}</th>
+                             <td class="importe">$ {{ number_format($debe / 100, 2) }}</td>
+                             <td class="importe">$ {{ number_format($haber / 100, 2) }}</td>
+                         </tr>
+@@ -279,7 +288,7 @@
+                     </div>
+                     <button type="button" class="btn btn-default" data-bs-dismiss="modal">Cancelar</button>
+                     <button type="submit" class="btn btn-primary" wire:loading.attr="disabled" wire:target="store">
+-                        <i class="fas fa-save me-1" aria-hidden="true"></i>Guardar asiento
++                        <i class="fas fa-save me-1" aria-hidden="true"></i>{{ $this->editandoBorrador ? 'Guardar borrador sin contabilizar' : 'Guardar asiento' }}
+                     </button>
+                 </div>
+             </form>
+diff --git a/tests/Feature/AsientoDebitoAutomaticoTest.php b/tests/Feature/AsientoDebitoAutomaticoTest.php
+index 13940a3..17804ba 100644
+--- a/tests/Feature/AsientoDebitoAutomaticoTest.php
++++ b/tests/Feature/AsientoDebitoAutomaticoTest.php
+@@ -37,6 +37,8 @@ class AsientoDebitoAutomaticoTest extends TestCase
+             $campos = preg_replace('/\b(\w+_id|status|debe_haber)\b(?=,|$)/', '$1 integer', $campos);
+             DB::statement("CREATE TABLE $tabla (id integer primary key, $campos)");
+         }
++        require_once base_path('database/migrations/2026_12_19_140000_add_detalle_borrador_to_asientos_header.php');
++        (new \AddDetalleBorradorToAsientosHeader())->up();
+         DB::statement("INSERT INTO company VALUES (1,1,'2020-01-01')");
+         DB::statement("INSERT INTO type_transactions VALUES (1,1,'DEA'),(2,1,'PCA')");
+         DB::statement("INSERT INTO customer_tipo_ahorros VALUES (1,1,1,1)");
+@@ -235,13 +237,46 @@ class AsientoDebitoAutomaticoTest extends TestCase
+             $this->assertSame('200', $resultado['code'], $resultado['msg']);
+             $this->assertSame(2, AsientosHeader::count());
+             $this->assertTrue(AsientosHeader::find($resultado['DEA'])->pendiente_contable);
+-            $this->assertEquals(0, AsientosHeader::find($resultado['DEA'])->detalles()->count());
++            $dea = AsientosHeader::find($resultado['DEA']);
++            $this->assertEquals([1=>181.24,2=>150,4=>29.24,5=>2], $dea->lineasBorrador()->pluck('valor','plan_cuentas_id')->all());
++            $this->assertEquals(0, $dea->detalles()->count());
++            $this->assertNull(AsientosHeader::find(2)->detalle_borrador);
+             $this->assertEquals(['debe' => 181.24, 'haber' => 181.24], AsientosHeader::totales(2));
+             $this->assertEquals(2, AsientosHeader::find(2)->customer_movimiento_id);
+             $this->assertEquals([1=>181.24,2=>150,4=>29.24,5=>2], DB::table('asientos_detalle')->where('asientos_header_id',2)->pluck('valor','plan_cuentas_id')->all());
+         }
+     }
+ 
++    public function test_editar_borrador_no_publica_otro_pago()
++    {
++        AsientosHeader::recalcularAsientos(1);
++        $modulo = new \App\Http\Livewire\Asientos\AsientosComponent();
++        $modulo->abrirModal(1);
++        $this->assertTrue($modulo->editandoBorrador);
++        $this->assertCount(4, $modulo->asientos);
++        foreach ($modulo->asientos as $key => $fila) {
++            $modulo->asientos[$key]['sedes_centro_costos'] = 1;
++        }
++        $modulo->asientos[1]['haber'] = 149;
++        $modulo->store();
++        $this->assertEquals(149, AsientosHeader::find(1)->detalle_borrador[1]['valor']);
++        $this->assertEquals(4, DB::table('asientos_detalle')->count());
++        $this->assertEquals(['debe'=>181.24,'haber'=>181.24], AsientosHeader::totales(2));
++    }
++
++    public function test_recupera_el_detalle_dea_sin_modificar_pca()
++    {
++        DB::table('credit_folder_details')->update(['capital_amortizado'=>144.77, 'interes_periodo'=>19.99, 'interes_mora'=>16.48]);
++        AsientosHeader::recalcularAsientos(1);
++        DB::table('asientos_header')->where('id', 1)->update(['detalle_borrador'=>null]);
++        $pca = AsientosHeader::find(2)->detalles->toArray();
++        $this->assertSame('200', AsientosHeader::recalcularAsientos(1)['code']);
++        $dea = AsientosHeader::find(1)->lineasBorrador();
++        $this->assertEquals([1=>181.24,2=>144.77,4=>19.99,5=>16.48], $dea->pluck('valor','plan_cuentas_id')->all());
++        $this->assertSame($pca, AsientosHeader::find(2)->detalles->toArray());
++        $this->assertEquals(4, DB::table('asientos_detalle')->count());
++    }
++
+     public function test_crea_solo_dea_pendiente_si_el_pago_ya_tiene_asiento()
+     {
+         DB::statement("INSERT INTO asientos_header (id,company_id,manual,status,customer_movimiento_id,descripcion)
