@@ -1,192 +1,136 @@
-<div>
-    <div class="row">
-        <!-- Filtros -->
-        <div class="col-md-12 mt-1">
-            <div class="card card-outline card-primary collapsed-card">
-                <div class="card-header">
-                    <h3 class="card-title">Filtros</h3>
-                    <div class="card-tools">
-                        <button type="button" class="btn btn-sm text-black" wire:click="abrirModal(0)"
-                            data-bs-toggle="modal" data-bs-target="#modalGeneral">
-                            <i class="fas fa-plus"></i> Asiento Manual
-                        </button>
-                        <button type="button" class="btn btn-tool" data-card-widget="collapse">
-                            <i class="fas fa-filter"></i>
-                        </button>
-                    </div>
-                </div>
-                <div class="card-body" style="display: block;">
-                    <div class="col-md-12">
-                        <div class="row mt-2">
-                            <div class="col-3">
-                                <label>Fecha Inicio</label>
-                                <input type="date" class="form-control form-control-sm" placeholder="Fecha Inicio"
-                                    wire:model="fechaInicio">
-                            </div>
-                            <div class="col-3">
-                                <label>Fecha Fin</label>
-                                <input type="date" class="form-control form-control-sm" placeholder="Fecha Fin"
-                                    wire:model="fechaFin">
-                            </div>
-                            <div class="col-3">
-                                <label>Asiento</label>
-                                <input type="text" class="form-control form-control-sm" placeholder="Asiento ID"
-                                    wire:model="searchAsiento">
-                            </div>
-                            <div class="col-3">
-                                <label>Asiento Descripción</label>
-                                <input type="text" class="form-control form-control-sm" placeholder="Descripción"
-                                    wire:model="searchAsientoDescripcion">
-                            </div>
-                            <div class="col-3">
-                                <label for="searchCuenta">Cuenta</label>
-                                <input id="searchCuenta" type="text" class="form-control form-control-sm"
-                                    placeholder="Codigo o nombre de cuenta" wire:model.debounce.300ms="searchCuenta">
-                            </div>
-                            <div class="col-3">
-                                <label>Manual</label>
-                                <select class="form-control form-control-sm" wire:model="manual">
-                                    <option value="">TODOS</option>
-                                    <option value="1">SI</option>
-                                    <option value="0">NO</option>
-                                </select>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-            </div>
-
+<div class="libro-asientos">
+    <section class="panel panel-inverse mb-3">
+        <div class="panel-heading">
+            <h2 class="panel-title"><i class="fas fa-filter me-2" aria-hidden="true"></i>Filtros de búsqueda</h2>
+            <span wire:loading role="status" class="me-2">Actualizando…</span>
+            <button type="button" class="btn btn-primary btn-sm" wire:click="abrirModal(0)"
+                    data-bs-toggle="modal" data-bs-target="#modalGeneral">
+                <i class="fas fa-plus me-1" aria-hidden="true"></i> Asiento manual
+            </button>
         </div>
+        <div class="panel-body row g-3 mx-0 pt-0">
+            <div class="col-6 col-md-4 col-xl-2">
+                <label for="fechaInicio" class="form-label">Desde</label>
+                <input id="fechaInicio" type="date" class="form-control" wire:model="fechaInicio">
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+                <label for="fechaFin" class="form-label">Hasta</label>
+                <input id="fechaFin" type="date" class="form-control" wire:model="fechaFin">
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+                <label for="searchAsiento" class="form-label">N.º de asiento</label>
+                <input id="searchAsiento" type="search" class="form-control" placeholder="Ej. 1294" wire:model.debounce.300ms="searchAsiento">
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+                <label for="searchCuenta" class="form-label">Cuenta</label>
+                <input id="searchCuenta" type="search" class="form-control" placeholder="Código o nombre" wire:model.debounce.300ms="searchCuenta">
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+                <label for="searchAsientoDescripcion" class="form-label">Descripción</label>
+                <input id="searchAsientoDescripcion" type="search" class="form-control" placeholder="Texto u observación" wire:model.debounce.300ms="searchAsientoDescripcion">
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+                <label for="origenAsiento" class="form-label">Origen</label>
+                <select class="form-select" wire:model="manual" id="origenAsiento">
+                    <option value="">Todos</option>
+                    <option value="1">Manual</option>
+                    <option value="0">Automático</option>
+                </select>
+            </div>
+        </div>
+    </section>
 
-        <!-- Grid principal -->
-        <div class="col-md-12 mt-2">
-            <div class="card-body table-responsive p-0">
-                <table class="table table-sm" style="border-collapse: collapse;">
-                    <thead>
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <h2 class="h5 mb-0">Asientos <span class="badge bg-secondary rounded-pill">{{ $asientosHeader->total() }}</span></h2>
+        @if ($asientosHeader->count())
+            <span class="text-muted">{{ $asientosHeader->firstItem() }}–{{ $asientosHeader->lastItem() }} de {{ $asientosHeader->total() }}</span>
+        @endif
+    </div>
+    @forelse ($asientosHeader as $a)
+        @php
+            $debe = (int) round($a->suma_debe * 100);
+            $haber = (int) round($a->suma_haber * 100);
+            $diferencia = abs($debe - $haber);
+            $pendiente = $a->pendiente_contable || $debe <= 0;
+            $estado = $diferencia ? 'Descuadrado' : ($pendiente ? 'Pendiente' : 'Cuadrado');
+            $tono = $diferencia ? 'error' : ($pendiente ? 'aviso' : 'ok');
+        @endphp
+        <article class="panel mb-3 registro registro-{{ $tono }}" wire:key="asiento-{{ $a->id }}">
+            <header class="d-flex flex-wrap align-items-center gap-2 px-3 py-2 border-bottom">
+                <h3 class="h5 mb-0">#{{ $a->id }} · {{ optional($a->concepto)->nombre ?? 'Sin concepto' }}</h3>
+                <span class="text-muted">{{ optional(optional($a->concepto)->tipoConcepto)->nombre ?? 'Sin tipo' }}</span>
+                <span class="badge bg-light text-dark">{{ $a->manual ? 'Manual' : 'Automático' }}</span>
+                <span class="estado">
+                    <i class="fas fa-{{ $diferencia ? 'exclamation-triangle' : ($pendiente ? 'clock' : 'check-circle') }} me-1" aria-hidden="true"></i>{{ $estado }}
+                </span>
+                @if ($diferencia)
+                    <strong class="text-danger">Diferencia $ {{ number_format($diferencia / 100, 2) }}</strong>
+                @endif
+                <div class="d-flex gap-1 ms-auto" role="group" aria-label="Acciones del asiento {{ $a->id }}">
+                    <button class="btn btn-default btn-sm" type="button" wire:click="abrirModal({{ $a->id }})"
+                            data-bs-toggle="modal" data-bs-target="#modalGeneral" title="Agregar forma de pago" aria-label="Agregar forma de pago">FP</button>
+                    <button class="btn btn-default btn-sm" type="button" wire:click="abrirModal({{ $a->id }})"
+                            data-bs-toggle="modal" data-bs-target="#modalGeneral" title="Editar asiento" aria-label="Editar asiento"><i class="fas fa-edit"></i></button>
+                    <a class="btn btn-default btn-sm" href="{{ url('asientos/comprobante/'.$a->id) }}" title="Imprimir comprobante" aria-label="Imprimir comprobante"><i class="fas fa-print"></i></a>
+                    <button type="button" class="btn btn-outline-danger btn-sm ms-1" wire:click="confirmarElminarAsiento({{ $a->id }})"
+                            title="Eliminar asiento" aria-label="Eliminar asiento"><i class="fas fa-trash"></i></button>
+                </div>
+            </header>
+            <div class="px-3 py-2">
+                <div class="d-flex flex-wrap gap-2">
+                    <strong>{{ $a->descripcion }}</strong>
+                    <span class="ms-auto text-muted"><i class="far fa-calendar-alt me-1" aria-hidden="true"></i>{{ $a->fecha_contable }}</span>
+                </div>
+                <div class="text-muted mt-1">{{ $a->observacion ?: 'Sin observación registrada' }}</div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover table-sm mb-0 movimientos" aria-label="Detalle del asiento {{ $a->id }}">
+                    <thead class="table-light">
                         <tr>
-                            <th style="width: 1%;">Asiento</th>
-                            <th>Fecha Contable</th>
-                            <th>Usuario</th>
-                            <th>Cuenta Debe</th>
-                            <th>Cuenta Haber</th>
-                            <th>Debe Monto</th>
-                            <th>Haber Monto</th>
-                            <th>Acciones</th>
+                            <th scope="col">Cuenta contable</th>
+                            <th scope="col">Usuario</th>
+                            <th scope="col">Fecha contable</th>
+                            <th scope="col" class="importe">Debe</th>
+                            <th scope="col" class="importe">Haber</th>
                         </tr>
                     </thead>
                     <tbody>
-                        @foreach ($asientosHeader as $a)
-                        <tr class="bg-{{ number_format($a->suma_debe, 2, '.', '') === number_format($a->suma_haber, 2, '.', '') ? 'primary' : 'danger' }} text-white">
-                            <td colspan="3">
-                                <b>
-                                    <!-- {{ $a->nombre_transaccion }}
-                                        -
-                                         -->
-
-                                    {{ optional($a->concepto)->nombre ?? 'Sin concepto' }}
-                                    <i>({{ optional(optional($a->concepto)->tipoConcepto)->nombre ?? 'Sin tipo' }})</i>
-                                    @if ($a->manual)
-                                    &nbsp;&nbsp;&nbsp;<i>(Asiento Manual)</i>
+                        @forelse ($a->detalles as $det)
+                            <tr>
+                                <td>
+                                    <strong class="me-2">{{ optional($det->planCuentas)->codigo ?? 'Sin cuenta' }}</strong>
+                                    {{ optional($det->planCuentas)->nombre ?? 'Cuenta no encontrada' }}
+                                    @if (!$det->status)
+                                        <span class="badge bg-secondary">Inactivo</span>
                                     @endif
-                                </b>
-                                <br>
-                                Descripción: {{ $a->descripcion }}
-                                <br>Observación: {{ $a->observacion ?: 'Sin observación registrada' }}
-                                @if (number_format($a->suma_debe, 2, '.', '') !== number_format($a->suma_haber, 2, '.', ''))
-                                <br><b>Asiento pendiente de revision contable</b>
-                                @endif
-                            </td>
-                            <td colspan="2"><b>Total:</b></td>
-                            <td style="border: 1px solid #dee2e6;">{{ $a->suma_debe }}</td>
-                            <td style="border: 1px solid #dee2e6;">{{ $a->suma_haber }}</td>
-                            <td style="border: 1px solid #dee2e6; text-align: center;">
-                                <a class="text-white" wire:click="abrirModal({{ $a->id }})" type="button"
-                                    data-bs-toggle="modal" data-bs-target="#modalGeneral" title="Agregar una forma de Pago"><b>FP</b></a>
-
-                                <a class="text-white" wire:click="abrirModal({{ $a->id }})" type="button"
-                                    data-bs-toggle="modal" data-bs-target="#modalGeneral"> <i class="fa fa-edit"></i></a>
-                                @if ($a->manual)
-
-                                @endif
-                                <a class="text-white" href="/asientos/comprobante/{{ $a->id }}"> <i
-                                        class="fas fa-print"></i></a>
-                                <a class="ms-2 text-white" wire:click="confirmarElminarAsiento({{ $a->id }})"><i
-                                        class="fa fa-trash"></i></a>
-                            </td>
-                        </tr>
-                        @php
-                        $totalDebe = 0;
-                        $totalhaber = 0;
-                        @endphp
-                        @foreach ($a->detalles as $det)
-                        <tr>
-                            <td style="border: 1px solid #dee2e6;" class="align-middle text-center">
-                                {{ $det->asientos_header_id }}
-                            </td>
-                            <td style="border: 1px solid #dee2e6;">
-                                {{ $det->fecha_contable }}
-                            </td>
-                            <td style="border: 1px solid #dee2e6;" class="align-middle text-center">
-                                {{ optional($det->userCreated)->firstname }} {{ optional($det->userCreated)->lastname }}
-                            </td>
-                            @if ($det->debe_haber)
-                            <td style="border: 1px solid #dee2e6;">
-                                <b>{{ optional($det->planCuentas)->codigo ?? 'Sin cuenta' }}</b>- {{ optional($det->planCuentas)->nombre ?? 'Cuenta no encontrada' }}
-                            </td>
-                            <td style="border: 1px solid #dee2e6;">
-                            </td>
-                            @else
-                            <td style="border: 1px solid #dee2e6;">
-                            </td>
-                            <td style="border: 1px solid #dee2e6;">
-                                <b>{{ optional($det->planCuentas)->codigo ?? 'Sin cuenta' }}</b>- {{ optional($det->planCuentas)->nombre ?? 'Cuenta no encontrada' }}
-                            </td>
-                            @endif
-                            @if ($det->debe_haber)
-                            <td style="border: 1px solid #dee2e6;text-align: right;">
-                                $ {{ number_format($det->valor, 2, '.', '')  }}
-                                @php $totalDebe += $det->valor; @endphp
-                            </td>
-                            <td style="border: 1px solid #dee2e6;text-align: right;">
-                                $ 0.00
-                            </td>
-                            @else
-                            <td style="border: 1px solid #dee2e6;text-align: right;">
-                                $ 0.00
-                            </td>
-                            <td style="border: 1px solid #dee2e6;text-align: right;">
-                                $ {{ number_format($det->valor , 2, '.', '')  }}
-                                @php $totalhaber += $det->valor; @endphp
-                            </td>
-                            @endif
-                            <td style="border: 1px solid #dee2e6;">
-
-                            </td>
-                        </tr>
-                        @endforeach
-                        <tr>
-                            <td style="border: 1px solid #dee2e6;text-align: right;" colspan="5">
-                                <b>Total</b>
-                            </td>
-                            <td style="border: 1px solid #dee2e6;text-align: right;">
-                                $ {{ number_format($totalDebe, 2, '.', '')  }}
-                            </td>
-                            <td style="border: 1px solid #dee2e6;text-align: right;">
-                                $ {{ number_format($totalhaber, 2, '.', '') }}
-                            </td>
-                            <td style="border: 1px solid #dee2e6;text-align: right;">
-
-                            </td>
-                        </tr>
-                        @endforeach
+                                </td>
+                                <td>{{ optional($det->userCreated)->firstname }} {{ optional($det->userCreated)->lastname }}</td>
+                                <td class="text-nowrap">{{ $det->fecha_contable }}</td>
+                                <td class="importe">{{ $det->debe_haber ? '$'.number_format($det->valor, 2) : '—' }}</td>
+                                <td class="importe">{{ !$det->debe_haber ? '$'.number_format($det->valor, 2) : '—' }}</td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="5" class="text-center text-muted py-3">Este asiento aún no tiene movimientos contables.</td></tr>
+                        @endforelse
                     </tbody>
+                    <tfoot>
+                        <tr>
+                            <th colspan="3" scope="row">Total del asiento</th>
+                            <td class="importe">$ {{ number_format($debe / 100, 2) }}</td>
+                            <td class="importe">$ {{ number_format($haber / 100, 2) }}</td>
+                        </tr>
+                    </tfoot>
                 </table>
-                {{ $asientosHeader->links() }}
             </div>
+        </article>
+    @empty
+        <div class="panel text-center py-5">
+            <i class="fas fa-book fa-2x text-muted mb-3" aria-hidden="true"></i>
+            <h3 class="h5">No se encontraron asientos</h3>
+            <span class="text-muted">Revisa el período o cambia los filtros de búsqueda.</span>
         </div>
-    </div>
-
+    @endforelse
+    <div class="mb-3">{{ $asientosHeader->links() }}</div>
 
     {{-- MODAL CREAR ASIENTO MANUAL --}}
     <div wire:ignore.self class="modal fade" id="modalGeneral" style="display: none;" aria-hidden="true"
@@ -194,31 +138,29 @@
         <div class="modal-dialog modal-xl">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h4 class="modal-title"> Asientos </h4>
-                    <button type="button" class="close" data-bs-dismiss="modal" aria-label="Close">
-                        <span aria-hidden="true">×</span>
-                    </button>
+                    <h4 class="modal-title">{{ $id_seleccionado ? 'Editar asiento #'.$id_seleccionado : 'Nuevo asiento manual' }}</h4>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
                 <form wire:submit.prevent="store">
                     <div class="modal-body">
                         @if ($errors->any())
-                        <div class="callout callout-warning">
+                        <div class="alert alert-warning">
                             <h5>Verifica estas observaciones.</h5>
                             @foreach ($errors->all() as $error)
                             <li>{{ $error }}</li>
                             @endforeach
                         </div>
                         @endif
-                        <div class="row mb-4">
-                            <div class="col-6">
-                                <label>Fecha Contabilidad</label>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label>Fecha contable</label>
                                 <input type="datetime-local" class="form-control" placeholder="Fecha Contable"
                                     wire:model="fecha">
                             </div>
-                            <div class="col-6" style="margin-bottom: 10px;">
-                                <label for="country_id">Conceptos</label> <a href="/conceptos" target="_blank"
+                            <div class="col-md-6" style="margin-bottom: 10px;">
+                                <label for="conceptoAsiento">Concepto</label> <a href="/conceptos" target="_blank"
                                     style="font-size: 12px;"> Ver</a>
-                                <select title="Seleccionar" class="form-control" wire:model="concepto_id">
+                                <select id="conceptoAsiento" class="form-select" wire:model="concepto_id">
                                     <option> - Seleccione uno - </option>
                                     @foreach ($tipoConceptos as $tipoConcepto)
                                     <optgroup label="{{ $tipoConcepto->nombre }}">
@@ -232,30 +174,26 @@
                             <div class="col-12">
                                 <div class="form-group">
                                     <label>Motivo</label>
-                                    <textarea class="form-control" rows="3"
+                                    <textarea class="form-control" rows="2"
                                         placeholder="Ingrese un motivo para el asiento"
                                         wire:model="descripcion"></textarea>
                                 </div>
                             </div>
                         </div>
-                        <div class="card card-primary">
+                        <div class="card border">
                             <div class="card-header">
-                                <h3 class="card-title">ASIENTO MANUAL</h3>
+                                <h3 class="h5 mb-0">Cuentas del asiento</h3>
                             </div>
                             <div class="card-body">
                                 <div class="row">
 
                                     <div class="col-12">
                                         <div class="form-group position-relative">
-                                            <div class="input-group input-group-lg">
-                                                <input type="search" wire:model="search"
-                                                    class="form-control form-control-lg"
-                                                    placeholder="Escribe tus palabras claves">
-                                                <div class="input-group-append">
-                                                    <button type="submit" class="btn btn-lg btn-default">
-                                                        <i class="fa fa-search"></i>
-                                                    </button>
-                                                </div>
+                                            <div class="input-group mb-2">
+                                                <span class="input-group-text"><i class="fas fa-search" aria-hidden="true"></i></span>
+                                                <input type="search" wire:model="search" wire:keydown.enter.prevent
+                                                    class="form-control" aria-label="Buscar cuenta contable"
+                                                    placeholder="Buscar cuenta por código o nombre">
                                             </div>
                                             @if(!empty($search))
                                             <div class="card card-widget widget-user-2 position-absolute w-100 bg-white shadow"
@@ -282,12 +220,13 @@
                                         </div>
                                     </div>
 
-                                    <table class="table table-striped">
+                                    <div class="table-responsive">
+                                    <table class="table table-hover mb-0">
                                         <thead>
                                             <tr>
                                                 <th>Cuenta</th>
-                                                <th>Opcion</th>
-                                                <th>C.Costos</th>
+                                                <th>Opción</th>
+                                                <th>Centro de costos</th>
                                                 <th>Debe</th>
                                                 <th>Haber</th>
                                                 <th>Acción</th>
@@ -301,28 +240,28 @@
                                                 <td>
                                                     @if ($asi['debe_haber'])
                                                     <div class="form-group">
-                                                        <div class="custom-control custom-switch">
-                                                            <input type="checkbox" class="custom-control-input"
+                                                        <div class="form-check form-switch">
+                                                            <input type="checkbox" class="form-check-input"
                                                                 id="customSwitch{{ $key }}" checked
                                                                 wire:click="actualizarDebHaber({{ $key }})">
-                                                            <label class="custom-control-label"
+                                                            <label class="form-check-label"
                                                                 for="customSwitch{{ $key }}">Debe</label>
                                                         </div>
                                                     </div>
                                                     @else
                                                     <div class="form-group">
-                                                        <div class="custom-control custom-switch">
-                                                            <input type="checkbox" class="custom-control-input"
+                                                        <div class="form-check form-switch">
+                                                            <input type="checkbox" class="form-check-input"
                                                                 id="customSwitch{{ $key }}"
                                                                 wire:click="actualizarDebHaber({{ $key }})">
-                                                            <label class="custom-control-label"
+                                                            <label class="form-check-label"
                                                                 for="customSwitch{{ $key }}">Haber</label>
                                                         </div>
                                                     </div>
                                                     @endif
                                                 </td>
                                                 <td>
-                                                    <select class="form-control form-control-sm" id="centro-{{ $key }}"
+                                                    <select class="form-select form-select-sm" id="centro-{{ $key }}"
                                                         wire:change="actualizarCentro({{ $key }}, $event.target.value)">
                                                         <option value="0" {{ $asi['sedes_centro_costos'] == 0 ? 'selected' : '' }}>
                                                             Ninguno</option>
@@ -343,7 +282,7 @@
                                                         step="0.02" placeholder="0.00" id="debe-{{ $key }}"
                                                         value="{{ $asi['debe'] }}"
                                                         wire:change="actualizarValores({{ $key }}, $event.target.value)"
-                                                        style="width: 80px;font-size: 12px;text-align: center; width: 120px;; font-size: 20px;"
+                                                        aria-label="Importe"
                                                         {{ $asi['debe_haber'] ? '' : 'disabled' }}>
                                                 </td>
                                                 <td style="width: 40px;">
@@ -351,7 +290,7 @@
                                                         step="0.02" placeholder="0.00" id="haber-{{ $key }}"
                                                         value="{{ $asi['haber'] }}"
                                                         wire:change="actualizarValores({{ $key }}, $event.target.value)"
-                                                        style="width: 80px;font-size: 12px;text-align: center; width: 120px; font-size: 20px;"
+                                                        aria-label="Importe"
                                                         {{ $asi['debe_haber'] ? 'disabled' : '' }}>
                                                 </td>
                                                 <td class="text-center">
@@ -368,13 +307,14 @@
 
                                         </tbody>
                                     </table>
+                                    </div>
                                 </div>
                             </div>
                         </div>
                     </div>
                     <div class="modal-footer justify-content-between">
                         <button type="button" class="btn btn-default" data-bs-dismiss="modal">Cerrar</button>
-                        <button type="submit" class="btn btn-primary">Guardar </button>
+                        <button type="submit" class="btn btn-primary" wire:loading.attr="disabled" wire:target="store">Guardar asiento</button>
                     </div>
                 </form>
             </div>
