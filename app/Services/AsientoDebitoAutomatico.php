@@ -15,6 +15,15 @@ use Illuminate\Support\Facades\DB;
 
 class AsientoDebitoAutomatico
 {
+    private static function movimientosContables(CustomerMovimiento $dea, CustomerMovimiento $pca): array
+    {
+        return [
+            // El movimiento DEA sigue debitando el ahorro, pero se omite su asiento.
+            // 'DEA' => $dea,
+            'PCA' => $pca,
+        ];
+    }
+
     public static function recalcular(CustomerMovimiento $origen): array
     {
         try {
@@ -64,7 +73,7 @@ class AsientoDebitoAutomatico
                 $planes = self::preparar($dea, $pca, $cuota, $credito);
                 $resultado = ['code'=>'200'];
                 $avisos = [];
-                foreach (['DEA'=>$dea, 'PCA'=>$pca] as $tipo=>$movimiento) {
+                foreach (self::movimientosContables($dea, $pca) as $tipo=>$movimiento) {
                     $previo = $porMovimiento->get($movimiento->id);
                     // Al recalcular un movimiento, conservar el asiento ya existente del otro.
                     if ($previo && $movimiento->id != $origen->id) {
@@ -87,9 +96,9 @@ class AsientoDebitoAutomatico
                         $avisos[] = "$tipo #$asiento->id descuadrado.";
                     }
                 }
-                $resultado['asiento_id'] = $resultado[$origen->id == $dea->id ? 'DEA' : 'PCA'];
+                $resultado['asiento_id'] = $resultado['PCA'];
                 $resultado['warning'] = !empty($avisos);
-                $resultado['msg'] = "DEA #{$resultado['DEA']} y PCA #{$resultado['PCA']}." . ($avisos ? ' ' . implode(' ', $avisos) : '');
+                $resultado['msg'] = "PCA #{$resultado['PCA']}." . ($avisos ? ' ' . implode(' ', $avisos) : '');
                 return $resultado;
             });
         } catch (\DomainException $e) {
@@ -139,7 +148,7 @@ class AsientoDebitoAutomatico
             ->findOrFail($dea->customer_tipo_ahorro_id);
         TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
         $plantillas = [];
-        foreach (['DEA'=>$dea, 'PCA'=>$pca] as $tipo=>$movimiento) {
+        foreach (self::movimientosContables($dea, $pca) as $tipo=>$movimiento) {
             $configs = ConfigPlanHeader::where('company_id', $empresa)
                 ->where('type_transaction_id', $movimiento->type_transaction_id)->where('status', true)->get();
             if ($configs->count() !== 1) {
