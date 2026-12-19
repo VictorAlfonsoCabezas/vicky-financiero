@@ -26,12 +26,18 @@ class DebitoAutomaticoComponent extends Component
     public $fechaInicio;
     public $fechaFin;
     public $search = '';
+    public $historial = false;
+    public $origenPago = 'vinculados';
+    public $pagoDesde;
+    public $pagoHasta;
 
 
     public function __construct()
     {
         $this->fechaInicio = date('Y-01-01');
         $this->fechaFin = date('Y-m-d');
+        $this->pagoDesde = $this->fechaInicio;
+        $this->pagoHasta = $this->fechaFin;
     }
 
     public $cuentasElegidas = [];
@@ -241,7 +247,7 @@ class DebitoAutomaticoComponent extends Component
 
     public function updated($property)
     {
-        if (in_array($property, ['search', 'fechaInicio', 'fechaFin'], true)) {
+        if (in_array($property, ['search', 'fechaInicio', 'fechaFin', 'historial', 'pagoDesde', 'pagoHasta', 'origenPago'], true)) {
             $this->resetPage();
         }
     }
@@ -274,8 +280,63 @@ class DebitoAutomaticoComponent extends Component
         }
     }
 
+    private function historialPagos()
+    {
+        $empresa = Auth::user()->company_id;
+        // Un retiro inequívoco por letra. No inferir cuentas por coincidencia de fecha o importe.
+        $retiros = DB::table('customer_movimientos as m')
+            ->join('type_transactions as t', 't.id', '=', 'm.type_transaction_id')
+            ->where('m.company_id', $empresa)->where('t.company_id', $empresa)
+            ->where('m.status', true)->where('t.name_corto', 'DEA')
+            ->whereNotNull('m.credit_folder_details_id')
+            ->groupBy('m.credit_folder_details_id', 'm.customer_id')
+            ->selectRaw('m.credit_folder_details_id, m.customer_id, COUNT(*) as cantidad, MIN(m.id) as retiro_id');
+
+        $pagos = DB::table('credit_folder_details as letra')
+            ->join('credit_folder_headers as credito', 'credito.code', '=', 'letra.code_folder_header')
+            ->join('customer as socio', 'socio.id', '=', 'credito.customer_id')
+            ->leftJoinSub($retiros, 'r', function ($join) {
+                $join->on('r.credit_folder_details_id', '=', 'letra.id')->on('r.customer_id', '=', 'socio.id');
+            })
+            ->leftJoin('customer_movimientos as dea', function ($join) {
+                $join->on('dea.id', '=', 'r.retiro_id')->where('r.cantidad', 1);
+            })
+            ->leftJoin('customer_tipo_ahorros as cuenta', function ($join) {
+                $join->on('cuenta.id', '=', 'dea.customer_tipo_ahorro_id')
+                    ->on('cuenta.customer_id', '=', 'socio.id')->on('cuenta.company_id', '=', 'letra.company_id');
+            })
+            ->where('letra.company_id', $empresa)->where('credito.company_id', $empresa)
+            ->where('socio.company_id', $empresa)->where('letra.status', 'PAGADA')
+            ->where('letra.tipo_pago', 'DEBITO AUTOMATICO')
+            ->whereBetween('letra.date_pay', [$this->pagoDesde, $this->pagoHasta])
+            ->where(function ($query) {
+                $texto = '%' . trim($this->search) . '%';
+                $query->where('socio.nombres', 'like', $texto)->orWhere('socio.apellidos', 'like', $texto)
+                    ->orWhere('socio.numero_documento', 'like', $texto);
+            });
+        if ($this->origenPago === 'sin_vinculo') {
+            $pagos->whereNull('dea.id');
+        } else {
+            $pagos->whereNotNull('dea.id');
+            if ($this->origenPago === 'mios') {
+                $pagos->where('letra.user_pay_id', Auth::id());
+            }
+        }
+        $totalPagado = (clone $pagos)->sum('letra.valor_pagado');
+        $detalle = $pagos->select('letra.id', 'letra.numero_cuota', 'letra.date_pay', 'letra.hour_pay',
+            'letra.date_vencimiento', 'letra.valor_pagado', 'letra.interes_mora', 'letra.faltante_prox_cuota',
+            'letra.user_pay_id', 'credito.code as credito', 'socio.nombres', 'socio.apellidos', 'socio.numero_documento',
+            'cuenta.codigo as cuenta', 'dea.code as movimiento', 'r.cantidad')
+            ->orderByDesc('letra.date_pay')->orderByDesc('letra.hour_pay')->orderByDesc('letra.id')->paginate(50);
+
+        return view('livewire.debito-automatico.debito-automatico-component', compact('detalle', 'totalPagado'));
+    }
+
     public function render()
     {
+        if ($this->historial) {
+            return $this->historialPagos();
+        }
         // La validación de pago incluye las cuotas fuera del período visible.
         $primeras = CreditFolderDetail::where('company_id', Auth::user()->company_id)
             ->where('status', 'PENDIENTE')

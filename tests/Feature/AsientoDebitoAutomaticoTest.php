@@ -386,6 +386,47 @@ class AsientoDebitoAutomaticoTest extends TestCase
         DB::table('credit_folder_details')->update(['date_vencimiento'=>'2026-01-31']);
     }
 
+    public function test_historial_por_fecha_de_pago_socio_usuario_y_retiro_verificable()
+    {
+        $this->prepararPago();
+        DB::statement('ALTER TABLE customer ADD COLUMN numero_documento');
+        DB::table('customer')->update(['nombres'=>'Ana','numero_documento'=>'123']);
+        DB::table('customer_tipo_ahorros')->update(['codigo'=>'001']);
+        $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
+        $modulo->debitoAutomatico(1,1,false,'100');
+        $modulo->historial = true;
+        $modulo->pagoDesde = $modulo->pagoHasta = date('Y-m-d');
+        $modulo->origenPago = 'mios';
+        $modulo->search = '123';
+        $datos = $modulo->render()->getData();
+        $this->assertEquals(100, $datos['totalPagado']);
+        $this->assertEquals('001', $datos['detalle']->first()->cuenta);
+        $this->assertEquals(79.24, $datos['detalle']->first()->faltante_prox_cuota);
+        $this->assertEquals(CustomerMovimiento::where('type_transaction_name','DEA')->value('code'), $datos['detalle']->first()->movimiento);
+        $modulo->search = 'Otro';
+        $this->assertEquals(0, $modulo->render()->getData()['detalle']->total());
+        $modulo->search = 'Ana';
+        $modulo->pagoDesde = $modulo->pagoHasta = date('Y-m-d', strtotime('-1 day'));
+        $this->assertEquals(0, $modulo->render()->getData()['detalle']->total());
+        $modulo->pagoDesde = $modulo->pagoHasta = date('Y-m-d');
+        DB::table('credit_folder_details')->where('id',1)->update(['user_pay_id'=>2]);
+        $this->assertEquals(0, $modulo->render()->getData()['detalle']->total());
+        $modulo->origenPago = 'vinculados';
+        $this->assertEquals(1, $modulo->render()->getData()['detalle']->total());
+        $copia = (array) DB::table('customer_movimientos')->where('type_transaction_name','DEA')->first();
+        unset($copia['id']);
+        DB::table('customer_movimientos')->insert(['company_id'=>2] + $copia);
+        $this->assertEquals(1, $modulo->render()->getData()['detalle']->total());
+        DB::table('customer_movimientos')->insert($copia);
+        $this->assertEquals(0, $modulo->render()->getData()['detalle']->total());
+        $modulo->origenPago = 'sin_vinculo';
+        $this->assertEquals(100, $modulo->render()->getData()['totalPagado']);
+        DB::table('customer_movimientos')->update(['status'=>0]);
+        $this->assertEquals(1, $modulo->render()->getData()['detalle']->total());
+        DB::table('credit_folder_details')->update(['tipo_pago'=>'EFECTIVO']);
+        $this->assertEquals(0, $modulo->render()->getData()['detalle']->total());
+    }
+
     public function test_confirma_y_debita_solo_la_cuenta_elegida_del_socio()
     {
         $this->prepararPago();
