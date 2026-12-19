@@ -1,0 +1,135 @@
+diff --git a/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php b/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php
+index 7b0366cd..fed58f71 100644
+--- a/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php
++++ b/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php
+@@ -167,6 +167,34 @@ class DebitoAutomaticoComponent extends Component
+         }
+     }
+ 
++    private function cargarSaldos($filas)
++    {
++        // Agrupar solo las cuentas de la página, aunque varias cuotas usen la misma.
++        $ids = $filas->pluck('customer_tipo_ahorros_id')->filter()->unique();
++        if ($ids->isEmpty()) {
++            return;
++        }
++        $saldos = CustomerHistorial::whereIn('customer_tipo_ahorro_id', $ids)
++            ->where('status', true)
++            ->selectRaw("customer_tipo_ahorro_id, customer_code, SUM(CASE type_transaction_action
++                WHEN 'S' THEN valor_movimiento WHEN 'R' THEN -valor_movimiento ELSE 0 END) as saldo")
++            ->groupBy('customer_tipo_ahorro_id', 'customer_code')->get()
++            ->keyBy(function ($fila) {
++                return $fila->customer_tipo_ahorro_id . ':' . $fila->customer_code;
++            });
++        $bloqueados = TipoAhorrosDetalle::whereIn('tipo_ahorros_id', $filas->pluck('tipo_ahorros_id')->unique())
++            ->where('bloqueado', true)->selectRaw('tipo_ahorros_id, SUM(valor) as total')
++            ->groupBy('tipo_ahorros_id')->pluck('total', 'tipo_ahorros_id');
++
++        foreach ($filas as $fila) {
++            if ($fila->customer_tipo_ahorros_id) {
++                $clave = $fila->customer_tipo_ahorros_id . ':' . $fila->codigo_socio;
++                $saldo = round($saldos->get($clave)->saldo ?? 0, 2);
++                $fila->saldo_disponible = max(0, round($saldo - $bloqueados->get($fila->tipo_ahorros_id, 0), 2));
++            }
++        }
++    }
++
+     public function render()
+     {
+         // La validación de pago incluye las cuotas fuera del período visible.
+@@ -182,6 +210,8 @@ class DebitoAutomaticoComponent extends Component
+             'credit_folder_headers.id as credit_folder_headers_id',
+             DB::raw("CONCAT(customer.nombres, ' ', customer.apellidos) as nombre_completo"),
+             'customer.numero_documento',
++            'customer.code as codigo_socio',
++            'customer_tipo_ahorros.tipo_ahorros_id',
+             DB::raw("DATEDIFF(NOW(), credit_folder_details.date_vencimiento) as dias_mora"),
+             'tipo_ahorros.name as tipo_ahorro_name',
+             'tipo_ahorros.class as tipo_ahorro_class',
+@@ -196,7 +226,11 @@ class DebitoAutomaticoComponent extends Component
+             })
+             ->leftjoin('credit_folder_headers', 'credit_folder_details.code_folder_header', '=', 'credit_folder_headers.code')
+             ->leftjoin('customer', 'credit_folder_headers.customer_id', '=', 'customer.id')
+-            ->leftjoin('customer_tipo_ahorros', 'customer.id', '=', 'customer_tipo_ahorros.customer_id')
++            ->leftJoin('customer_tipo_ahorros', function ($join) {
++                $join->on('customer.id', '=', 'customer_tipo_ahorros.customer_id')
++                    ->on('customer_tipo_ahorros.company_id', '=', 'credit_folder_details.company_id')
++                    ->where('customer_tipo_ahorros.status', true);
++            })
+             ->leftjoin('tipo_ahorros', 'customer_tipo_ahorros.tipo_ahorros_id', '=', 'tipo_ahorros.id')
+             ->where('credit_folder_details.company_id', Auth::user()->company_id)
+             ->where('credit_folder_details.status', 'PENDIENTE')
+@@ -218,6 +252,7 @@ class DebitoAutomaticoComponent extends Component
+             ->orderBy('credit_folder_details.id')
+             ->groupBy('credit_folder_details.id')
+             ->paginate(50);
++        $this->cargarSaldos($detalle->getCollection());
+         return view('livewire.debito-automatico.debito-automatico-component', compact('detalle'));
+     }
+ }
+diff --git a/resources/views/livewire/debito-automatico/debito-automatico-component.blade.php b/resources/views/livewire/debito-automatico/debito-automatico-component.blade.php
+index eaad3c4b..d9158345 100644
+--- a/resources/views/livewire/debito-automatico/debito-automatico-component.blade.php
++++ b/resources/views/livewire/debito-automatico/debito-automatico-component.blade.php
+@@ -35,6 +35,7 @@
+                     <th scope="col">Vencimiento</th>
+                     <th scope="col" class="text-end">Valor de cuota</th>
+                     <th scope="col">Cuenta de débito</th>
++                    <th scope="col" class="text-end text-nowrap">Saldo disponible</th>
+                     <th scope="col" class="text-end">Acciones</th>
+                 </tr>
+             </thead>
+@@ -66,6 +67,13 @@
+                             {{ $det->tipo_ahorro_name ?: 'Sin cuenta asociada' }}
+                             <small class="text-muted"><i class="far fa-clock me-1" aria-hidden="true"></i>{{ $det->status }}</small>
+                         </td>
++                        <td class="importe text-end text-nowrap" data-label="Saldo disponible">
++                            @if ($det->customer_tipo_ahorros_id)
++                                <strong>${{ number_format($det->saldo_disponible, 2) }}</strong>
++                            @else
++                                <span class="text-muted">—</span>
++                            @endif
++                        </td>
+                         <td>
+                             <div class="pagos">
+                                 @if ($det->tipo_ahorro_name && $det->numero_cuota > $det->primera_pendiente)
+@@ -100,7 +108,7 @@
+                     </tr>
+                 @empty
+                     <tr>
+-                        <td colspan="6" class="text-center py-5">
++                        <td colspan="7" class="text-center py-5">
+                             <strong>No hay cuotas pendientes para estos filtros.</strong>
+                             <small class="text-muted">Revisa el socio o el período de vencimiento.</small>
+                         </td>
+diff --git a/tests/Feature/AsientoDebitoAutomaticoTest.php b/tests/Feature/AsientoDebitoAutomaticoTest.php
+index 9330b25a..e50516e8 100644
+--- a/tests/Feature/AsientoDebitoAutomaticoTest.php
++++ b/tests/Feature/AsientoDebitoAutomaticoTest.php
+@@ -414,6 +414,26 @@ class AsientoDebitoAutomaticoTest extends TestCase
+             $this->assertEquals(2, CustomerMovimiento::count());
+         }
+     }
++    public function test_saldo_disponible_por_cuenta_coincide_con_el_cobro()
++    {
++        DB::statement('ALTER TABLE customer ADD COLUMN code');
++        DB::statement("INSERT INTO customer VALUES (1,1,'S1')");
++        DB::statement('CREATE TABLE customer_historials (customer_code,customer_tipo_ahorro_id integer,type_transaction_action,status integer,valor_movimiento)');
++        DB::statement("INSERT INTO customer_historials VALUES ('S1',1,'S',1,500),('S1',1,'R',1,40),
++            ('S1',1,'S',0,100),('S2',1,'S',1,125),('S1',2,'S',1,10)");
++        DB::statement('CREATE TABLE tipo_ahorros_detalle (tipo_ahorros_id integer,bloqueado integer,valor)');
++        DB::statement('INSERT INTO tipo_ahorros_detalle VALUES (1,1,25.50),(1,0,50)');
++        $filas = collect([1,1,2,null])->map(function ($id) {
++            return (object) ['customer_tipo_ahorros_id'=>$id,'codigo_socio'=>'S1','tipo_ahorros_id'=>1];
++        });
++        $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
++        $metodo = new \ReflectionMethod($modulo, 'cargarSaldos');
++        $metodo->setAccessible(true);
++        $metodo->invoke($modulo, $filas);
++        $this->assertEquals([434.50,434.50,0,null], $filas->pluck('saldo_disponible')->all());
++        $this->assertEquals(\App\Http\Controllers\Base\BaseController::saldoCuentaCliente(1), $filas[0]->saldo_disponible);
++    }
++
+     public function test_sin_mora_y_plazo_abierto()
+     {
+         DB::table('credit_folder_headers')->update(['cuotas_pagar' => 13]);

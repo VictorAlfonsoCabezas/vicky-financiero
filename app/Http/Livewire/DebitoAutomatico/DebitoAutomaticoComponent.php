@@ -167,6 +167,34 @@ class DebitoAutomaticoComponent extends Component
         }
     }
 
+    private function cargarSaldos($filas)
+    {
+        // Agrupar solo las cuentas de la página, aunque varias cuotas usen la misma.
+        $ids = $filas->pluck('customer_tipo_ahorros_id')->filter()->unique();
+        if ($ids->isEmpty()) {
+            return;
+        }
+        $saldos = CustomerHistorial::whereIn('customer_tipo_ahorro_id', $ids)
+            ->where('status', true)
+            ->selectRaw("customer_tipo_ahorro_id, customer_code, SUM(CASE type_transaction_action
+                WHEN 'S' THEN valor_movimiento WHEN 'R' THEN -valor_movimiento ELSE 0 END) as saldo")
+            ->groupBy('customer_tipo_ahorro_id', 'customer_code')->get()
+            ->keyBy(function ($fila) {
+                return $fila->customer_tipo_ahorro_id . ':' . $fila->customer_code;
+            });
+        $bloqueados = TipoAhorrosDetalle::whereIn('tipo_ahorros_id', $filas->pluck('tipo_ahorros_id')->unique())
+            ->where('bloqueado', true)->selectRaw('tipo_ahorros_id, SUM(valor) as total')
+            ->groupBy('tipo_ahorros_id')->pluck('total', 'tipo_ahorros_id');
+
+        foreach ($filas as $fila) {
+            if ($fila->customer_tipo_ahorros_id) {
+                $clave = $fila->customer_tipo_ahorros_id . ':' . $fila->codigo_socio;
+                $saldo = round($saldos->get($clave)->saldo ?? 0, 2);
+                $fila->saldo_disponible = max(0, round($saldo - $bloqueados->get($fila->tipo_ahorros_id, 0), 2));
+            }
+        }
+    }
+
     public function render()
     {
         // La validación de pago incluye las cuotas fuera del período visible.
@@ -182,6 +210,8 @@ class DebitoAutomaticoComponent extends Component
             'credit_folder_headers.id as credit_folder_headers_id',
             DB::raw("CONCAT(customer.nombres, ' ', customer.apellidos) as nombre_completo"),
             'customer.numero_documento',
+            'customer.code as codigo_socio',
+            'customer_tipo_ahorros.tipo_ahorros_id',
             DB::raw("DATEDIFF(NOW(), credit_folder_details.date_vencimiento) as dias_mora"),
             'tipo_ahorros.name as tipo_ahorro_name',
             'tipo_ahorros.class as tipo_ahorro_class',
@@ -196,7 +226,11 @@ class DebitoAutomaticoComponent extends Component
             })
             ->leftjoin('credit_folder_headers', 'credit_folder_details.code_folder_header', '=', 'credit_folder_headers.code')
             ->leftjoin('customer', 'credit_folder_headers.customer_id', '=', 'customer.id')
-            ->leftjoin('customer_tipo_ahorros', 'customer.id', '=', 'customer_tipo_ahorros.customer_id')
+            ->leftJoin('customer_tipo_ahorros', function ($join) {
+                $join->on('customer.id', '=', 'customer_tipo_ahorros.customer_id')
+                    ->on('customer_tipo_ahorros.company_id', '=', 'credit_folder_details.company_id')
+                    ->where('customer_tipo_ahorros.status', true);
+            })
             ->leftjoin('tipo_ahorros', 'customer_tipo_ahorros.tipo_ahorros_id', '=', 'tipo_ahorros.id')
             ->where('credit_folder_details.company_id', Auth::user()->company_id)
             ->where('credit_folder_details.status', 'PENDIENTE')
@@ -218,6 +252,7 @@ class DebitoAutomaticoComponent extends Component
             ->orderBy('credit_folder_details.id')
             ->groupBy('credit_folder_details.id')
             ->paginate(50);
+        $this->cargarSaldos($detalle->getCollection());
         return view('livewire.debito-automatico.debito-automatico-component', compact('detalle'));
     }
 }

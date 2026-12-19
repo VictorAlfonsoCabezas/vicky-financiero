@@ -414,6 +414,26 @@ class AsientoDebitoAutomaticoTest extends TestCase
             $this->assertEquals(2, CustomerMovimiento::count());
         }
     }
+    public function test_saldo_disponible_por_cuenta_coincide_con_el_cobro()
+    {
+        DB::statement('ALTER TABLE customer ADD COLUMN code');
+        DB::statement("INSERT INTO customer VALUES (1,1,'S1')");
+        DB::statement('CREATE TABLE customer_historials (customer_code,customer_tipo_ahorro_id integer,type_transaction_action,status integer,valor_movimiento)');
+        DB::statement("INSERT INTO customer_historials VALUES ('S1',1,'S',1,500),('S1',1,'R',1,40),
+            ('S1',1,'S',0,100),('S2',1,'S',1,125),('S1',2,'S',1,10)");
+        DB::statement('CREATE TABLE tipo_ahorros_detalle (tipo_ahorros_id integer,bloqueado integer,valor)');
+        DB::statement('INSERT INTO tipo_ahorros_detalle VALUES (1,1,25.50),(1,0,50)');
+        $filas = collect([1,1,2,null])->map(function ($id) {
+            return (object) ['customer_tipo_ahorros_id'=>$id,'codigo_socio'=>'S1','tipo_ahorros_id'=>1];
+        });
+        $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
+        $metodo = new \ReflectionMethod($modulo, 'cargarSaldos');
+        $metodo->setAccessible(true);
+        $metodo->invoke($modulo, $filas);
+        $this->assertEquals([434.50,434.50,0,null], $filas->pluck('saldo_disponible')->all());
+        $this->assertEquals(\App\Http\Controllers\Base\BaseController::saldoCuentaCliente(1), $filas[0]->saldo_disponible);
+    }
+
     public function test_sin_mora_y_plazo_abierto()
     {
         DB::table('credit_folder_headers')->update(['cuotas_pagar' => 13]);

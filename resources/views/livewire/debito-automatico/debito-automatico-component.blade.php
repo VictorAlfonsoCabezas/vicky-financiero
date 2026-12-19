@@ -35,6 +35,7 @@
                     <th scope="col">Vencimiento</th>
                     <th scope="col" class="text-end">Valor de cuota</th>
                     <th scope="col">Cuenta de débito</th>
+                    <th scope="col" class="text-end text-nowrap">Saldo disponible</th>
                     <th scope="col" class="text-end">Acciones</th>
                 </tr>
             </thead>
@@ -65,6 +66,13 @@
                         <td data-label="Cuenta de débito">
                             {{ $det->tipo_ahorro_name ?: 'Sin cuenta asociada' }}
                             <small class="text-muted"><i class="far fa-clock me-1" aria-hidden="true"></i>{{ $det->status }}</small>
+                        </td>
+                        <td class="importe text-end text-nowrap" data-label="Saldo disponible">
+                            @if ($det->customer_tipo_ahorros_id)
+                                <strong>${{ number_format($det->saldo_disponible, 2) }}</strong>
+                            @else
+                                <span class="text-muted">—</span>
+                            @endif
                         </td>
                         <td>
                             <div class="pagos">
@@ -100,7 +108,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="6" class="text-center py-5">
+                        <td colspan="7" class="text-center py-5">
                             <strong>No hay cuotas pendientes para estos filtros.</strong>
                             <small class="text-muted">Revisa el socio o el período de vencimiento.</small>
                         </td>
