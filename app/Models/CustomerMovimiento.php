@@ -10,6 +10,20 @@ class CustomerMovimiento extends Model
     public const ACREDITACION_ENCAJE = 'ACREDITACIÓN DE ENCAJE DEL CRÉDITO ';
 
     protected $table = 'customer_movimientos';
+    private $diferirAsiento = false;
+
+    // DEA y PCA se contabilizan juntos cuando ambos movimientos existen.
+    public static function crearParaDebitoAutomatico(array $datos)
+    {
+        if (!\Illuminate\Support\Facades\DB::transactionLevel()) {
+            throw new \LogicException('El débito automático requiere una transacción.');
+        }
+        $movimiento = new self($datos);
+        $movimiento->diferirAsiento = true;
+        $movimiento->saveOrFail();
+        $movimiento->diferirAsiento = false;
+        return $movimiento;
+    }
     protected $fillable = [
         'id',
         'code',
@@ -123,7 +137,9 @@ class CustomerMovimiento extends Model
         });
 
         self::created(function ($model) {
-            self::generarAsientoAutomatico($model);
+            if (!$model->diferirAsiento) {
+                self::generarAsientoAutomatico($model);
+            }
         });
 
         self::updating(function ($model) {

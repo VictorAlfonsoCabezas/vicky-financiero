@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Base;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Customer\CustomerHistorialController;
-use App\Http\Controllers\Cartola\CartolaController;
 use App\Models\Cajas;
 use App\Models\CustomerHistorial;
 use App\Models\CustomerMovimiento;
@@ -1001,12 +1000,8 @@ class BaseController extends Controller
         return $porcentaje;
     }
 
-    public static function descargoAutomaticoCuentaCredito($valor, $customerTipoAhorro, $leta =  null)
+    public static function descargoAutomaticoCuentaCredito($valor, $customerTipoAhorro, $detalle, $header)
     {
-        if ($leta != null) {
-            $detalle = CreditFolderDetail::find($leta);
-            $header = CreditFolderHeader::where('code', $detalle->code_folder_header)->first();
-        }
         $cuenta = CustomerTipoAhorros::find($customerTipoAhorro);
         $customer = Customer::find($cuenta->customer_id);
         $transaction = TypeTransaction::where('company_id', Auth::user()->company_id)
@@ -1035,13 +1030,13 @@ class BaseController extends Controller
             "user_created_id" => Auth::user()->id,
             "date_created" => date('Y-m-d'),
             "hour_created" => date("H:i:s"),
-            "credit_folder_details_id" => ($leta != null) ?  $detalle->id : null,
-            "credit_folder_header_id" => ($leta != null) ? $header->id : null,
+            "credit_folder_details_id" => $detalle->id,
+            "credit_folder_header_id" => $header->id,
         ];
-        $movimientos = CustomerMovimiento::create($data);
+        $movimientos = CustomerMovimiento::crearParaDebitoAutomatico($data);
         CustomerHistorialController::guardarHistorialAutomatica($movimientos->code, $transaction->id, $valor, $customer->code, $movimientos->saldo_general, date('Y-m-d'), $movimientos->customer_tipo_ahorro_id);
-        CartolaController::ingresoCartola($movimientos->customer_code, $movimientos->type_transaction_id, $movimientos->valor_movimiento, date('Y-m-d'));
         BaseController::guardarValoresCartola($cuenta->id, $customer->id, $movimientos, $transaction);
+        return $movimientos;
     }
 
     public static function descargoAutomaticoCuentaCreditoCron($valor, $customerTipoAhorro)
@@ -1082,23 +1077,12 @@ class BaseController extends Controller
         BaseController::guardarValoresCartolaCron($cuenta->id, $customer->id, $movimientos, $transaction);
     }
 
-    public static function pagoAutomaticoLetraCredito($valor, $letra, $calculoMora)
+    public static function pagoAutomaticoLetraCredito($valor, $detalle, $calculoMora, $header)
     {
         $transaction = TypeTransaction::where('company_id', Auth::user()->company_id)
             ->where('name_corto', 'PCA')
             ->first();
         $valorTotal = BaseController::valorTotal();
-        $letraEnvia = CreditFolderDetail::find($letra);
-        $anteriores = CreditFolderDetail::where('id', '<', $letra)
-            ->where('code_folder_header', $letraEnvia->code_folder_header)
-            ->where('status', 'PENDIENTE');
-        $letraBuscar = $letra;
-        if ($anteriores->count() > 0) {
-            $letrasAnt = $anteriores->first();
-            $letraBuscar = $letrasAnt->id;
-            $valor = $letrasAnt->valor_cuota;
-        }
-        $detalle = CreditFolderDetail::find($letraBuscar);
         $detalle->valor_pagado = $valor;
         $detalle->valor_final = $valor;
         $detalle->interes_mora = $calculoMora;
@@ -1109,12 +1093,13 @@ class BaseController extends Controller
         $detalle->user_pay_id = Auth::user()->id;
         $detalle->status = 'PAGADA';
         $detalle->save();
-        $header = CreditFolderHeader::where('code', $detalle->code_folder_header)->first();
         $customer = Customer::find($header->customer_id);
         $tabla = 'customer_movimientos';
         $code = BaseController::generarCodigo($tabla, 9);
         $data = [
             "code" => $code,
+            "credit_folder_details_id" => $detalle->id,
+            "credit_folder_header_id" => $header->id,
             "customer_id" => $customer->id,
             "company_id" => Auth::user()->company_id,
             "customer_code" => $customer->code,
@@ -1133,14 +1118,11 @@ class BaseController extends Controller
             "date_created" => date('Y-m-d'),
             "hour_created" => date("H:i:s"),
         ];
-        $movimientos = CustomerMovimiento::create($data);
+        $movimientos = CustomerMovimiento::crearParaDebitoAutomatico($data);
         CustomerHistorialController::guardarHistorialAutomatica($movimientos->code, $transaction->id, $valor, $customer->code, $movimientos->saldo_general, date('Y-m-d'));
-        $cabecera = CreditFolderHeader::where('code', $detalle->code_folder_header)->first();
-        $valornew = $cabecera->total_pagando + $valor;
-        $cabecera->total_pagando = $valornew;
-        $cabecera->save();
-        BaseController::enviarMail($movimientos);
-        return true;
+        $header->total_pagando += $valor;
+        $header->saveOrFail();
+        return $movimientos;
     }
 
     public static function pagoAutomaticoLetraCreditoCron($valor, $letra, $calculoMora)

@@ -36,45 +36,69 @@ class DebitoAutomaticoComponent extends Component
 
     public function debitoAutomaticonotificacion($id, $customer_tipo_id, $mora)
     {
-        $letra = CreditFolderDetail::find($id);
+        $letra = CreditFolderDetail::where('company_id', Auth::user()->company_id)->findOrFail($id);
         $data = [
             'id' => $id,
             'customer_tipo_id' => $customer_tipo_id,
             'mora' => $mora,
             'letra' => $letra,
-            'cabecera' => CreditFolderHeader::where('code', $letra->code_folder_header)->first(),
+            'cabecera' => CreditFolderHeader::where('company_id', Auth::user()->company_id)->where('code', $letra->code_folder_header)->first(),
         ];
         $this->dispatchBrowserEvent('notificarAccion', $data);
     }
 
     public function debitoAutomatico($id, $customer_tipo_id, $mora)
     {
-        $calculoMora = 0;
-        $saldo = \App\Http\Controllers\Base\BaseController::saldoCuentaCliente($customer_tipo_id);
-        if ($saldo > 0) {
-            if ($mora) {
-                $calculoMora = \App\Http\Controllers\Base\BaseController::calculoInteresMoraLetraValorMensual($id);
-            }
-            $letra = CreditFolderDetail::find($id);
-            $valor = $letra->valor_cuota + $calculoMora;
-            if ($saldo >= $valor) {
-
-                $resouestaDebito = \App\Http\Controllers\Base\BaseController::descargoAutomaticoCuentaCredito($valor, $customer_tipo_id, $id);
-                $respuesta = \App\Http\Controllers\Base\BaseController::pagoAutomaticoLetraCredito($valor, $id, $calculoMora);
-                if ($respuesta) {
-                    $color = 'success';
-                    $mensaje = 'EL debito Automático se realizó correctamente';
-                } else {
-                    $color = 'danger';
-                    $mensaje = 'Existe un error en el debito Automático';
+        try {
+            $pago = DB::transaction(function () use ($id, $customer_tipo_id, $mora) {
+                $empresa = Auth::user()->company_id;
+                $cuota = CreditFolderDetail::where('company_id', $empresa)->where('status', 'PENDIENTE')
+                    ->lockForUpdate()->find($id);
+                if (!$cuota) {
+                    throw new \DomainException('La cuota ya no está pendiente.');
                 }
-            } else {
-                $color = 'danger';
-                $mensaje = 'No tiene saldo suficiente para realizar el debito automático..';
-            }
-        } else {
+                $credito = CreditFolderHeader::where('company_id', $empresa)->where('status', 'ENTREGADO')
+                    ->where('code', $cuota->code_folder_header)->lockForUpdate()->firstOrFail();
+                $cuenta = CustomerTipoAhorros::where('company_id', $empresa)->where('customer_id', $credito->customer_id)
+                    ->where('status', true)->lockForUpdate()->findOrFail($customer_tipo_id);
+                $tipo = \App\Models\TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
+                if ($tipo->descargo_creditos !== null && !$tipo->descargo_creditos) {
+                    throw new \DomainException('La cuenta no admite débitos de crédito.');
+                }
+                if (CreditFolderDetail::where('company_id', $empresa)->where('code_folder_header', $credito->code)
+                    ->where('status', 'PENDIENTE')->where('numero_cuota', '<', $cuota->numero_cuota)->exists()) {
+                    throw new \DomainException('Paga primero la cuota anterior pendiente. No se debitó ningún valor.');
+                }
+                $interes = $mora ? round(BaseController::calculoInteresMoraLetraValorMensual($id), 2) : 0;
+                $valor = round($cuota->valor_cuota + $interes, 2);
+                if ($valor <= 0 || round(BaseController::saldoCuentaCliente($cuenta->id), 2) < $valor) {
+                    throw new \DomainException('Importe inválido o saldo insuficiente.');
+                }
+                $debito = BaseController::descargoAutomaticoCuentaCredito($valor, $cuenta->id, $cuota, $credito);
+                $pago = BaseController::pagoAutomaticoLetraCredito($valor, $cuota, $interes, $credito);
+                $resultado = \App\Models\AsientosHeader::recalcularAsientos($debito->id);
+                if ($resultado['code'] !== '200') {
+                    throw new \DomainException($resultado['msg']);
+                }
+                return $pago;
+            });
+            $color = 'success';
+            $mensaje = 'Débito automático realizado correctamente.';
+        } catch (\DomainException $e) {
             $color = 'danger';
-            $mensaje = 'No tiene saldo suficiente para realizar el debito automático.';
+            $mensaje = $e->getMessage();
+        } catch (\Throwable $e) {
+            report($e);
+            $color = 'danger';
+            $mensaje = 'No se pudo completar el débito. Revisa la cuota y la configuración contable.';
+        }
+        if (isset($pago)) {
+            try {
+                BaseController::enviarMail($pago);
+            } catch (\Throwable $e) {
+                report($e);
+                $mensaje .= ' No se pudo enviar el correo.';
+            }
         }
         $data = [
             'titulo' => '<i class="fa fa-exclamation-circle" aria-hidden="true"></i> Notificación',
@@ -86,8 +110,8 @@ class DebitoAutomaticoComponent extends Component
 
     public function envioWhatsapp($id)
     {
-        $letra = CreditFolderDetail::find($id);
-        $header = CreditFolderHeader::where('code', $letra->code_folder_header)->first();
+        $letra = CreditFolderDetail::where('company_id', Auth::user()->company_id)->findOrFail($id);
+        $header = CreditFolderHeader::where('company_id', Auth::user()->company_id)->where('code', $letra->code_folder_header)->first();
         $customer = Customer::find($header->customer_id);
         $transaction = TypeTransaction::where('company_id', Auth::user()->company_id)
             ->where('name_corto', 'NTC')
@@ -137,6 +161,7 @@ class DebitoAutomaticoComponent extends Component
             ->leftjoin('tipo_ahorros', 'customer_tipo_ahorros.tipo_ahorros_id', '=', 'tipo_ahorros.id')
             ->where('credit_folder_details.company_id', Auth::user()->company_id)
             ->where('credit_folder_details.status', 'PENDIENTE')
+            ->where('credit_folder_headers.company_id', Auth::user()->company_id)
             ->where('credit_folder_headers.status', 'ENTREGADO')
             ->whereBetween('credit_folder_details.date_vencimiento', [$this->fechaInicio, $this->fechaFin])
             ->where(function ($query) {

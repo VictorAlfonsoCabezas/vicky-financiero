@@ -114,6 +114,13 @@ class AsientosHeader extends Model
             return self::contabilizarAcreditacionEncaje($origen);
         }
 
+        if (!$general && $table === 'customer_movimientos' && $origen->credit_folder_details_id) {
+            $tipo = TypeTransaction::where('company_id', $company->id)->find($origen->type_transaction_id);
+            if ($tipo && in_array($tipo->name_corto, ['DEA', 'PCA'], true)) {
+                return \App\Services\AsientoDebitoAutomatico::recalcular($origen);
+            }
+        }
+
         $resultado = self::recalcularAsientosConfigurados($id, $table, $general, $typeTransaction);
         if (in_array($resultado['code'] ?? null, ['201', '202', '204', '500'], true)) {
             $resultado = self::crearAsientoPendiente($id, $table, $resultado['msg'], $general);
