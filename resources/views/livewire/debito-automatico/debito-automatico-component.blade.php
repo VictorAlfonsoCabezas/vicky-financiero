@@ -1,151 +1,106 @@
-<div>
-    <div class="row">
-        <div class="col-md-12">
-            <div class="row mt-2">
-                <div class="col-4">
-                    <label>Busqueda</label>
-                    <div class="input-group input-group-sm">
-                        <input type="text" wire:model="search" id="search" class="form-control"
-                               placeholder="Buscar Socio">
-                        <div class="input-group-append">
-                            <div class="btn btn-primary">
-                                <i class="fas fa-search"></i>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                <div class="col-4">
-                    <label>Fecha Inicio</label>
-                    <input type="date" class="form-control form-control-sm" placeholder="Fecha Inicio"
-                           wire:model="fechaInicio">
-                </div>
-                <div class="col-4">
-                    <label>Fecha Fin</label>
-                    <input type="date" class="form-control form-control-sm" placeholder="Fecha Fin"
-                           wire:model="fechaFin">
+<div class="debitos panel panel-inverse">
+    <div class="panel-heading">
+        <h2 class="panel-title">
+            <i class="fas fa-calendar-alt me-2" aria-hidden="true"></i>Cuotas pendientes
+            <span class="badge rounded-pill bg-primary ms-2">{{ $detalle->total() }}</span>
+        </h2>
+        <span wire:loading role="status">Actualizando…</span>
+    </div>
+    <div class="panel-body border-bottom">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label fw-bold" for="search">Socio</label>
+                <div class="input-group">
+                    <span class="input-group-text"><i class="fas fa-search" aria-hidden="true"></i></span>
+                    <input type="search" wire:model.debounce.350ms="search" id="search" class="form-control"
+                           placeholder="Nombre, apellido o identificación">
                 </div>
             </div>
-        </div>
-        <div class="col-md-12">
-            <div class="card-body table-responsive p-0">
-                <table class="table table-striped table-valign-middle table-sm">
-                    <thead>
-                        <tr>
-                            <th style="width: 1%;">#</th>
-                            <th style="width: 1%;">id</th>
-                            <th>Nombres</th>
-                            <th>Identificación</th>
-                            <th>Crédito</th>
-                            <th>Dias Mora</th>
-                            <th>Fecha Vencimiento</th>
-                            <th># Cuota</th>
-                            <th>Valor Cuota</th>
-                            <th>Cuenta Débito Automático</th>
-                            <th>Estado</th>
-                            <th>Acciones</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach ($detalle as $key => $det)
-                        <tr>
-                            <td>
-                                {{ $key + 1 }}
-                            </td>
-                            <td>
-                                {{ $det->id }}
-                            </td>
-                            <td>
-                                {{ $det->nombre_completo }}
-                            </td>
-                            <td>
-                                <b>{{ $det->numero_documento }}</b>
-                            </td>
-                            <td>
-                                <b>({{ $det->credit_folder_headers_id }})</b>
-                            </td>
-                            <td>
-                                <small class="text-success me-1">
-                                    {{ $det->dias_mora }}
-                                </small>
-                            </td>
-                            <td>
-                                <small class="text-success me-1">
-
-                                    <i class="fas fa-arrow-down"></i>
-                                    {{ $det->date_vencimiento }}
-                                </small>
-                            </td>
-                            <td>
-                                <b>#{{ $det->numero_cuota }}</b>
-                            </td>
-                            <td>
-                                <i class="fas fa-arrow-down"></i>
-                                ${{ $det->valor_cuota }}
-                            </td>
-                            <td>
-                                <small
-                                    class="badge badge-{{ $det->tipo_ahorro_class }}">{{ $det->tipo_ahorro_name }}</small>
-                            </td>
-                            <td>
-                                <small class="badge bg-primary"><i class="far fa-clock"></i>
-                                    {{ $det->status }}</small>
-                            </td>
-                            <td>
-                                @if ($det->tipo_ahorro_name)
-                                <a wire:click="debitoAutomaticonotificacion({{ $det->id }}, {{ $det->customer_tipo_ahorros_id}}, true)" class="btn btn-sm btn-info" style="color: white;">
-                                    <i class="fa fa-arrow-right"></i>Pagar con Interés
-                                </a>
-                                <a wire:click="debitoAutomaticonotificacion({{ $det->id }}, {{ $det->customer_tipo_ahorros_id}}, false)" class="btn btn-sm btn-danger" style="color: white;">
-                                    <i class="fa fa-arrow-right"></i>Pagar sin Interés
-                                </a>
-                                @endif
-                                <a class="btn btn-default btn-sm"
-                                   wire:click="envioWhatsapp({{ $det->id }})"
-                                   title="enviar Whatsapp Web">
-                                    <i class="fa fa-paper-plane"></i>
-                                </a>
-                            </td>
-                        </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-                {{ $detalle->links() }}
+            <div class="col-6 col-md-3">
+                <label class="form-label fw-bold" for="fechaInicio">Vencimiento desde</label>
+                <input type="date" class="form-control" id="fechaInicio" wire:model="fechaInicio">
+            </div>
+            <div class="col-6 col-md-3">
+                <label class="form-label fw-bold" for="fechaFin">Vencimiento hasta</label>
+                <input type="date" class="form-control" id="fechaFin" wire:model="fechaFin">
             </div>
         </div>
     </div>
+    <div class="table-responsive">
+        <table class="table table-hover mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th scope="col">Socio</th>
+                    <th scope="col">Crédito</th>
+                    <th scope="col">Vencimiento</th>
+                    <th scope="col" class="text-end">Valor de cuota</th>
+                    <th scope="col">Cuenta de débito</th>
+                    <th scope="col" class="text-end">Acciones</th>
+                </tr>
+            </thead>
+            <tbody>
+                @forelse ($detalle as $det)
+                    <tr wire:key="debito-{{ $det->id }}">
+                        <td>
+                            <strong>{{ $det->nombre_completo }}</strong>
+                            <small class="text-muted">Identificación {{ $det->numero_documento }}</small>
+                        </td>
+                        <td data-label="Crédito">
+                            <strong>#{{ $det->credit_folder_headers_id }}</strong>
+                            <small class="text-muted">Cuota #{{ $det->numero_cuota }} · ID {{ $det->id }}</small>
+                        </td>
+                        <td data-label="Vencimiento">
+                            {{ $det->date_vencimiento }}
+                            @if ($det->dias_mora > 0)
+                                <small class="text-danger fw-bold">{{ $det->dias_mora }} {{ $det->dias_mora == 1 ? 'día' : 'días' }} de mora</small>
+                            @elseif ($det->dias_mora == 0)
+                                <small class="fw-bold">Vence hoy</small>
+                            @else
+                                <small class="text-muted">Por vencer</small>
+                            @endif
+                        </td>
+                        <td class="importe" data-label="Valor de cuota">
+                            <strong>${{ number_format($det->valor_cuota, 2) }}</strong>
+                        </td>
+                        <td data-label="Cuenta de débito">
+                            {{ $det->tipo_ahorro_name ?: 'Sin cuenta asociada' }}
+                            <small class="text-muted"><i class="far fa-clock me-1" aria-hidden="true"></i>{{ $det->status }}</small>
+                        </td>
+                        <td>
+                            <div class="pagos">
+                                @if ($det->tipo_ahorro_name)
+                                    <button type="button" class="btn btn-primary btn-sm" wire:loading.attr="disabled"
+                                            wire:click="debitoAutomaticonotificacion({{ $det->id }}, {{ $det->customer_tipo_ahorros_id }}, true)">
+                                        Pagar con interés
+                                    </button>
+                                    <button type="button" class="btn btn-outline-danger btn-sm" wire:loading.attr="disabled"
+                                            wire:click="debitoAutomaticonotificacion({{ $det->id }}, {{ $det->customer_tipo_ahorros_id }}, false)">
+                                        Pagar sin interés
+                                    </button>
+                                @endif
+                                <button type="button" class="btn btn-outline-success btn-sm" wire:loading.attr="disabled"
+                                        wire:click="envioWhatsapp({{ $det->id }})" title="Enviar por WhatsApp"
+                                        aria-label="Enviar por WhatsApp a {{ $det->nombre_completo }}">
+                                    <i class="fab fa-whatsapp fa-lg" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                @empty
+                    <tr>
+                        <td colspan="6" class="text-center py-5">
+                            <strong>No hay cuotas pendientes para estos filtros.</strong>
+                            <small class="text-muted">Revisa el socio o el período de vencimiento.</small>
+                        </td>
+                    </tr>
+                @endforelse
+            </tbody>
+        </table>
+    </div>
+    @if ($detalle->total())
+        <div class="panel-footer d-flex flex-wrap gap-2 align-items-center justify-content-between">
+            <span>{{ $detalle->firstItem() }}–{{ $detalle->lastItem() }} de {{ $detalle->total() }} cuotas</span>
+            {{ $detalle->links() }}
+        </div>
+    @endif
 </div>
-<script>
-    //Livewire evento whatsapp
-    window.addEventListener('whatsapp', function (event) {
-        var data = event.detail;
-        var celular = data.telefono;
-        var mensaje = data.mensaje;
-        var baseUrl = 'https://web.whatsapp.com/send?phone=';
-        var formattedPhoneNumber = celular.replace(/\s/g, '');
-        var finalUrl = baseUrl + formattedPhoneNumber + '&text=' + encodeURIComponent(mensaje);
-        var newWindow = window.open(finalUrl, '_blank', 'width=600,height=600');
-        if (!newWindow || newWindow.closed || typeof newWindow.closed == 'undefined') {
-            alert('Por favor, permita que se abra la ventana emergente para continuar.');
-        }
-    });
-    window.addEventListener('notificarAccion', function (event) {
-        var id = event.detail.id;
-        var customer_tipo_id = event.detail.customer_tipo_id;
-        var mora = event.detail.mora;
-        var letra = event.detail.letra;
-        var cabecera = event.detail.cabecera;
-        console.log(cabecera, event);
-        Swal.fire({
-            title: 'Confirmar Pago',
-            text: '¿Estás seguro de que deseas pagar la letra #' + letra.numero_cuota + ' dle cliente ' + cabecera.customer_name + ' ?',
-            icon: 'question',
-            showCancelButton: true,
-            confirmButtonText: 'Aceptar',
-            cancelButtonText: 'Cancelar'
-        }).then((result) => {
-            if (result.value) {
-                Livewire.emit('debitoAutomatico', id, customer_tipo_id, mora);
-            }
-        });
-    });
-</script>
