@@ -71,16 +71,17 @@ class RegularizarDebitoAutomatico
                 || $anterior->manual || $anterior->adicional_ahorro || AsientosHeader::estaCuadrado($anterior->id)))) {
                 throw new \DomainException('Existe otro asiento manual, cuadrado o ambiguo. No se puede sustituir.');
             }
-            [$config, $lineas, $haber] = AsientoDebitoAutomatico::preparar($dea, $pca, $cuota, $credito);
+            $planes = AsientoDebitoAutomatico::preparar($dea, $pca, $cuota, $credito);
+            [$config, $lineas, $haber] = $planes['PCA'];
             $debe = (int) round($dea->valor_movimiento * 100);
             $texto = "El PCA #$pca->id no tiene cuota ni crédito. Se vinculará al DEA #$dea->id, crédito #$credito->id, cuota $cuota->numero_cuota (ID $cuota->id). ";
             if ($anterior) {
                 $texto .= "Se desactivará el asiento descuadrado #$anterior->id y sus líneas. ";
             }
-            $texto .= sprintf('El asiento #%d consolidará %d líneas. Debe $%.2f, Haber $%.2f, diferencia $%.2f. No se volverá a cobrar.',
+            $texto .= sprintf('Se generará un egreso DEA separado con Caja General 1.1.01.05.01. El ingreso PCA #%d tendrá %d líneas. Debe $%.2f, Haber $%.2f, diferencia $%.2f. No se volverá a cobrar.',
                 $id, count($lineas), $debe / 100, $haber / 100, abs($debe - $haber) / 100);
             $detallePrevio = $anterior ? $anterior->detalles()->lockForUpdate()->get()->toArray() : [];
-            $firma = hash_hmac('sha256', serialize([$empresa, Auth::id(), $texto, $config->id, $lineas, $detallePrevio,
+            $firma = hash_hmac('sha256', serialize([$empresa, Auth::id(), $texto, $config->id, $lineas, $planes['DEA'][0]->id, $planes['DEA'][1], $detallePrevio,
                 $asiento->getAttributes(), optional($anterior)->updated_at, $dea->getAttributes(), $pca->getAttributes()]), config('app.key'));
             if ($confirmacion === null) {
                 return ['id' => $id, 'texto' => $texto, 'firma' => $firma];

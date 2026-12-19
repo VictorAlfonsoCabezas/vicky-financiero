@@ -50,44 +50,66 @@ class AsientoDebitoAutomatico
                     }
                 }
 
-                [$config, $lineas, $haberCentavos] = self::preparar($dea, $pca, $cuota, $credito);
+                $planes = self::preparar($dea, $pca, $cuota, $credito);
                 $existentes = AsientosHeader::where('company_id', $empresa)->where('status', true)
                     ->whereIn('customer_movimiento_id', $par->pluck('id'))->lockForUpdate()->get();
-                $asiento = $existentes->first() ?: new AsientosHeader();
-                if ($existentes->count() > 1 || $asiento->manual || $asiento->adicional_ahorro) {
-                    throw new \DomainException('Hay asientos previos que requieren conciliación manual.');
+                $porMovimiento = $existentes->keyBy('customer_movimiento_id');
+                if ($existentes->count() !== $porMovimiento->count()) {
+                    throw new \DomainException('Hay asientos duplicados para el mismo movimiento.');
                 }
-                $asiento->fill([
-                    'company_id' => $empresa, 'manual' => false, 'status' => true,
-                    'fecha_contable' => $dea->date_created . ' ' . $dea->hour_created,
-                    'fecha_creacion' => $asiento->fecha_creacion ?: now(),
-                    'user_created' => $dea->user_created_id, 'concepto_id' => $config->concepto_id,
-                    'config_plan_header_id' => $config->id, 'customer_movimiento_id' => $dea->id,
-                    'descripcion' => "DÉBITO AUTOMÁTICO · DEA $dea->code / PCA $pca->code · Cuota $cuota->numero_cuota",
-                ])->saveOrFail();
-                $asiento->detalles()->delete();
-                $centro = AsientosHeader::buscarSedesCentroCostos($dea->user_created_id);
-                foreach ($lineas as $linea) {
-                    $asiento->detalles()->create($linea + [
-                        'company_id' => $empresa, 'sedes_centro_costos_id' => $centro,
-                        'fecha_contable' => $asiento->fecha_contable, 'fecha_creacion' => now(),
-                        'user_created' => $dea->user_created_id, 'observacion' => $asiento->descripcion, 'status' => true,
-                    ]);
+                foreach ($existentes as $previo) {
+                    if ($previo->manual || $previo->adicional_ahorro) {
+                        throw new \DomainException('Hay asientos previos que requieren conciliación manual.');
+                    }
+                    if (strpos($previo->descripcion, 'DÉBITO AUTOMÁTICO · DEA ') === 0) {
+                        throw new \DomainException('El asiento histórico ya consolida DEA y PCA. Requiere revisión antes de separarlo.');
+                    }
                 }
-                // Solo el desfase del desglose admite revisión. Un error de escritura revierte el pago.
-                $totales = AsientosHeader::totales($asiento->id);
-                if ((int) round($totales['debe'] * 100) !== (int) round($cuota->valor_pagado * 100)
-                    || (int) round($totales['haber'] * 100) !== $haberCentavos) {
-                    throw new \DomainException('Los importes guardados no coinciden con los movimientos calculados.');
+
+                $egreso = self::guardar($dea, $porMovimiento->get($dea->id), $planes['DEA'],
+                    "EGRESO DEA $dea->code · Débito automático · Cuota $cuota->numero_cuota");
+                $ingreso = self::guardar($pca, $porMovimiento->get($pca->id), $planes['PCA'],
+                    "INGRESO PCA $pca->code · Pago automático · Cuota $cuota->numero_cuota");
+                $ids = ['egreso_id' => $egreso->id, 'ingreso_id' => $ingreso->id];
+                if (!AsientosHeader::estaCuadrado($ingreso->id)) {
+                    return AsientosHeader::advertirDescuadre($ingreso) + $ids;
                 }
-                if ($totales['debe'] != $totales['haber']) {
-                    return AsientosHeader::advertirDescuadre($asiento);
-                }
-                return ['code' => '200', 'msg' => 'Asiento de débito automático cuadrado.'];
+                return ['code' => '200', 'msg' => "Egreso #$egreso->id e ingreso #$ingreso->id cuadrados."] + $ids;
             });
         } catch (\DomainException $e) {
             return ['code' => '204', 'msg' => $e->getMessage()];
         }
+    }
+
+    private static function guardar(CustomerMovimiento $movimiento, ?AsientosHeader $asiento, array $plan, string $descripcion)
+    {
+        [$config, $lineas, $haberCentavos] = $plan;
+        $empresa = $movimiento->company_id;
+        $asiento = $asiento ?: new AsientosHeader();
+        $asiento->fill([
+            'company_id' => $empresa, 'manual' => false, 'status' => true,
+            'fecha_contable' => $movimiento->date_created . ' ' . $movimiento->hour_created,
+            'fecha_creacion' => $asiento->fecha_creacion ?: now(),
+            'user_created' => $movimiento->user_created_id, 'concepto_id' => $config->concepto_id,
+            'config_plan_header_id' => $config->id, 'customer_movimiento_id' => $movimiento->id,
+            'descripcion' => $descripcion,
+        ])->saveOrFail();
+        $asiento->detalles()->delete();
+        $centro = AsientosHeader::buscarSedesCentroCostos($movimiento->user_created_id);
+        foreach ($lineas as $linea) {
+            $asiento->detalles()->create($linea + [
+                'company_id' => $empresa, 'sedes_centro_costos_id' => $centro,
+                'fecha_contable' => $asiento->fecha_contable, 'fecha_creacion' => now(),
+                'user_created' => $movimiento->user_created_id, 'observacion' => $asiento->descripcion, 'status' => true,
+            ]);
+        }
+        // Solo el desfase del desglose admite revisión. Un error de escritura revierte el pago.
+        $totales = AsientosHeader::totales($asiento->id);
+        if ((int) round($totales['debe'] * 100) !== (int) round($movimiento->valor_movimiento * 100)
+            || (int) round($totales['haber'] * 100) !== $haberCentavos) {
+            throw new \DomainException('Los importes guardados no coinciden con los movimientos calculados.');
+        }
+        return $asiento;
     }
 
     public static function preparar(CustomerMovimiento $dea, CustomerMovimiento $pca, CreditFolderDetail $cuota, CreditFolderHeader $credito): array
@@ -104,7 +126,34 @@ class AsientoDebitoAutomatico
         [$lineas, $haberCentavos] = self::distribuir($cuota, $credito->cuotas_pagar * 30,
             self::cuentas($retiro, true), self::cuentas($pago, false));
 
-        return [$config, $lineas, $haberCentavos];
+        $caja = self::cajaGeneral($config, false);
+        if ($caja != self::cajaGeneral($pago, true)) {
+            throw new \DomainException('DEA y PCA deben compartir la misma cuenta de Caja General.');
+        }
+        $total = (int) round($cuota->valor_pagado * 100);
+        $contrapartida = ['plan_cuentas_id' => $caja, 'valor' => $total / 100];
+        $ahorro = array_shift($lineas);
+        array_unshift($lineas, $contrapartida + ['debe_haber' => true]);
+        return [
+            'DEA' => [$config, [$ahorro, $contrapartida + ['debe_haber' => false]], $total],
+            'PCA' => [$pago, $lineas, $haberCentavos],
+        ];
+    }
+
+    private static function cajaGeneral($config, bool $debe)
+    {
+        $cuentas = ConfigPlanDetalle::from('config_plan_detalle as d')
+            ->join('plan_cuentas as p', 'p.id', '=', 'd.plan_cuentas_id')
+            ->where('d.company_id', $config->company_id)->where('p.company_id', $config->company_id)
+            ->where('d.config_plan_header_id', $config->id)->where('d.debe_haber', $debe)
+            ->where('d.status', true)->where('p.status', true)->whereNull('p.banco_id')
+            ->where('p.codigo', '1.1.01.05.01')->where('d.campo_foraneo', 'valor_movimiento')
+            ->pluck('p.id');
+        if ($cuentas->count() !== 1) {
+            $lado = $debe ? 'Debe de PCA' : 'Haber de DEA';
+            throw new \DomainException("Configura una sola Caja General activa (1.1.01.05.01) en el $lado.");
+        }
+        return $cuentas->first();
     }
 
     private static function plantilla($empresa, $tipo)

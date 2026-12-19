@@ -68,7 +68,19 @@
                         </td>
                         <td>
                             <div class="pagos">
-                                @if ($det->tipo_ahorro_name)
+                                @if ($det->tipo_ahorro_name && $det->numero_cuota > $det->primera_pendiente)
+                                    <div class="text-start text-wrap">
+                                        @if ($det->vencimiento_primera < $fechaInicio || $det->vencimiento_primera > $fechaFin)
+                                            <button type="button" class="btn btn-outline-primary btn-sm"
+                                                    wire:click="incluirPrimeraCuota({{ $det->id }})" wire:loading.attr="disabled">
+                                                Incluir cuota #{{ $det->primera_pendiente }} en el período
+                                            </button>
+                                        @else
+                                            <strong>Primero paga la cuota #{{ $det->primera_pendiente }}</strong>
+                                        @endif
+                                        <small class="text-muted">Vencimiento {{ $det->vencimiento_primera }}</small>
+                                    </div>
+                                @elseif ($det->tipo_ahorro_name)
                                     <button type="button" class="btn btn-primary btn-sm" wire:loading.attr="disabled"
                                             wire:click="debitoAutomaticonotificacion({{ $det->id }}, {{ $det->customer_tipo_ahorros_id }}, true)">
                                         Pagar con interés

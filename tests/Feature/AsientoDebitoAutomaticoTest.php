@@ -18,6 +18,7 @@ class AsientoDebitoAutomaticoTest extends TestCase
         ]]);
         $this->actingAs((new User)->forceFill(['id' => 1, 'company_id' => 1]));
         foreach ([
+            'registro_formas_pagos' => 'company_id, letra_id, solicitado, status, customer_movimientos_id',
             'company' => 'contabilidad, fecha_inicio_contable',
             'customer' => 'company_id',
             'users' => 'company_id',
@@ -48,6 +49,9 @@ class AsientoDebitoAutomaticoTest extends TestCase
         DB::statement("INSERT INTO config_plan_detalle VALUES (1,1,1,1,1,'valor_movimiento',null,1),
             (2,1,2,2,0,'credit_folder_details_id','capital_amortizado',1),(3,1,2,3,0,'credit_folder_details_id','capital_amortizado',1),
             (4,1,2,4,0,'credit_folder_details_id','interes_periodo',1),(5,1,2,5,0,'credit_folder_details_id','interes_mora',1)");
+        DB::statement("INSERT INTO plan_cuentas VALUES (6,1,'1.1.01.05.01',null,null,null,1),(7,1,'1.1.03.05',null,null,3,1)");
+        DB::statement("INSERT INTO config_plan_detalle VALUES (6,1,1,6,0,'valor_movimiento',null,1),
+            (7,1,2,6,1,'valor_movimiento',null,1),(8,1,1,7,0,'valor_movimiento',null,1),(9,1,2,7,1,'valor_movimiento',null,1)");
         DB::transaction(function () {
             foreach ([1,2] as $tipo) {
                 CustomerMovimiento::crearParaDebitoAutomatico([
@@ -145,14 +149,63 @@ class AsientoDebitoAutomaticoTest extends TestCase
         \App\Services\RegularizarDebitoAutomatico::revisar(1295);
     }
 
-    public function test_un_asiento_desde_ambos_movimientos()
+    public function test_reproduce_la_cuota_13_con_diferencia_solo_en_el_ingreso()
+    {
+        DB::table('credit_folder_details')->update(['numero_cuota'=>13,'capital_amortizado'=>146.21,
+            'interes_periodo'=>18.54,'interes_mora'=>16.48]);
+        DB::table('credit_folder_headers')->update(['cuotas_pagar'=>24]);
+        DB::table('config_plan_header')->where('id',2)->update(['concepto_id'=>3]);
+        $resultado = AsientosHeader::recalcularAsientos(1);
+        $this->assertTrue($resultado['warning']);
+        $this->assertEquals($resultado['ingreso_id'], $resultado['asiento_id']);
+        $this->assertEquals(['debe'=>181.24,'haber'=>181.24], AsientosHeader::totales($resultado['egreso_id']));
+        $this->assertEquals(['debe'=>181.24,'haber'=>181.23], AsientosHeader::totales($resultado['ingreso_id']));
+        $this->assertEquals(3, AsientosHeader::find($resultado['ingreso_id'])->concepto_id);
+        $this->assertEquals([0,1], DB::table('asientos_detalle')->where('plan_cuentas_id',6)
+            ->orderBy('asientos_header_id')->pluck('debe_haber')->all());
+    }
+
+    public function test_sin_caja_en_pca_no_se_utiliza_un_banco()
+    {
+        DB::table('config_plan_detalle')->where('id',7)->update(['status'=>0]);
+        $resultado = AsientosHeader::recalcularAsientos(1);
+        $this->assertSame('204', $resultado['code']);
+        $this->assertStringContainsString('Caja General', $resultado['msg']);
+        $this->assertEquals(0, AsientosHeader::count());
+    }
+
+    public function test_si_falla_el_ingreso_se_revierte_el_egreso()
+    {
+        DB::statement("CREATE TRIGGER fallo_pca BEFORE INSERT ON asientos_detalle WHEN NEW.plan_cuentas_id=4
+            BEGIN SELECT RAISE(ABORT, 'fallo PCA'); END");
+        try {
+            AsientosHeader::recalcularAsientos(1);
+            $this->fail('Se esperaba el fallo en PCA');
+        } catch (\Illuminate\Database\QueryException $error) {
+            $this->assertStringContainsString('fallo PCA', $error->getMessage());
+        }
+        $this->assertEquals(0, AsientosHeader::count());
+        $this->assertEquals(0, DB::table('asientos_detalle')->count());
+    }
+
+    public function test_no_desdobla_un_asiento_historico_consolidado()
+    {
+        DB::statement("INSERT INTO asientos_header (id,company_id,manual,status,customer_movimiento_id,descripcion)
+            VALUES (1,1,0,1,1,'DÉBITO AUTOMÁTICO · DEA 1 / PCA 2 · Cuota 3')");
+        $this->assertSame('204', AsientosHeader::recalcularAsientos(2)['code']);
+        $this->assertEquals(1, AsientosHeader::count());
+        $this->assertStringContainsString('/ PCA 2', AsientosHeader::find(1)->descripcion);
+    }
+
+    public function test_dos_asientos_al_recalcular_desde_cualquier_movimiento()
     {
         foreach ([1,2] as $id) {
             $resultado = AsientosHeader::recalcularAsientos($id);
             $this->assertSame('200', $resultado['code'], $resultado['msg']);
-            $this->assertSame(1, AsientosHeader::count());
+            $this->assertSame(2, AsientosHeader::count());
             $this->assertEquals(['debe' => 181.24, 'haber' => 181.24], AsientosHeader::totales(1));
-            $this->assertEquals([1=>181.24,2=>150,4=>29.24,5=>2], DB::table('asientos_detalle')->pluck('valor','plan_cuentas_id')->all());
+            $this->assertEquals([1=>181.24,6=>181.24], DB::table('asientos_detalle')->where('asientos_header_id',1)->pluck('valor','plan_cuentas_id')->all());
+            $this->assertEquals([6=>181.24,2=>150,4=>29.24,5=>2], DB::table('asientos_detalle')->where('asientos_header_id',2)->pluck('valor','plan_cuentas_id')->all());
         }
     }
 
@@ -165,7 +218,7 @@ class AsientoDebitoAutomaticoTest extends TestCase
         $filas = $consulta->invoke($componente, 1, '2026-12-01', '2026-12-31')->get();
         $this->assertCount(2, $filas);
         foreach ($filas as $fila) {
-            $this->assertEquals(1, $fila->asiento_header_id);
+            $this->assertEquals($fila->id, $fila->asiento_header_id);
             $this->assertSame('cuadrado', $fila->estado_contable);
         }
     }
@@ -250,19 +303,19 @@ class AsientoDebitoAutomaticoTest extends TestCase
             $this->assertEquals(42, $movimiento->credit_folder_header_id);
             $this->assertEquals(1, $movimiento->credit_folder_details_id);
         }
-        $this->assertEquals(1, AsientosHeader::count());
-        $this->assertEquals(3, AsientosHeader::first()->detalles()->where('valor', '>', 0)->count());
+        $this->assertEquals(2, AsientosHeader::count());
+        $this->assertEquals(3, AsientosHeader::find(2)->detalles()->where('valor', '>', 0)->count());
         $this->assertEquals(1, DB::table('cartola_details')->count());
         $this->assertEquals(3, DB::table('customer_historials')->count());
         $this->assertSame('PAGADA', DB::table('credit_folder_details')->value('status'));
         $this->assertEquals(179.24, DB::table('credit_folder_headers')->value('total_pagando'));
-        $this->assertEquals(['debe'=>179.24,'haber'=>$haber], AsientosHeader::totales(1));
+        $this->assertEquals(['debe'=>179.24,'haber'=>$haber], AsientosHeader::totales(2));
         $alerta = $modulo->getDispatchQueue()[1]['data'];
         $this->assertSame($haber == 179.24 ? 'success' : 'warning', $alerta['color']);
         if ($haber != 179.24) {
             $this->assertStringContainsString('Pago realizado', $alerta['mensaje']);
             $this->assertTrue(AsientosHeader::recalcularAsientos(2)['warning']);
-            $this->assertEquals(1, AsientosHeader::count());
+            $this->assertEquals(2, AsientosHeader::count());
             $this->assertEquals(2, CustomerMovimiento::count());
         }
     }
@@ -272,7 +325,7 @@ class AsientoDebitoAutomaticoTest extends TestCase
         DB::table('credit_folder_details')->update(['interes_mora' => 0, 'valor_pagado' => 179.24]);
         DB::table('customer_movimientos')->update(['valor_movimiento' => 179.24]);
         $this->assertSame('200', AsientosHeader::recalcularAsientos(1)['code']);
-        $this->assertEquals([1=>179.24,3=>150,4=>29.24], DB::table('asientos_detalle')->pluck('valor','plan_cuentas_id')->all());
+        $this->assertEquals([6=>179.24,3=>150,4=>29.24], DB::table('asientos_detalle')->where('asientos_header_id',2)->pluck('valor','plan_cuentas_id')->all());
     }
 
     public function test_rechaza_ambiguedad_desglose_vacio_y_movimiento_huerfano()

@@ -84,9 +84,12 @@ class DebitoAutomaticoComponent extends Component
             });
             $revision = !empty($resultado['warning']);
             $color = $revision ? 'warning' : 'success';
-            $mensaje = $revision
-                ? "Pago realizado. Revisa el asiento #{$resultado['asiento_id']} en /asientos. No repitas el débito."
+            $mensaje = isset($resultado['egreso_id'], $resultado['ingreso_id'])
+                ? "Pago realizado. Egreso #{$resultado['egreso_id']} e ingreso #{$resultado['ingreso_id']}."
                 : 'Débito automático realizado correctamente.';
+            if ($revision) {
+                $mensaje .= " Revisa el ingreso en /asientos. No repitas el débito.";
+            }
         } catch (\DomainException $e) {
             $color = 'danger';
             $mensaje = $e->getMessage();
@@ -146,10 +149,38 @@ class DebitoAutomaticoComponent extends Component
         $this->dispatchBrowserEvent('whatsapp', $data);
     }
 
+    public function incluirPrimeraCuota(int $id)
+    {
+        $cuota = CreditFolderDetail::where('company_id', Auth::user()->company_id)->findOrFail($id);
+        $fecha = CreditFolderDetail::where('company_id', $cuota->company_id)
+            ->where('code_folder_header', $cuota->code_folder_header)
+            ->where('status', 'PENDIENTE')->orderBy('numero_cuota')->value('date_vencimiento');
+        if ($fecha) {
+            $this->fechaInicio = min($this->fechaInicio, $fecha);
+            $this->fechaFin = max($this->fechaFin, $fecha);
+            $this->resetPage();
+        }
+    }
+
+    public function updated($property)
+    {
+        if (in_array($property, ['search', 'fechaInicio', 'fechaFin'], true)) {
+            $this->resetPage();
+        }
+    }
+
     public function render()
     {
+        // La validación de pago incluye las cuotas fuera del período visible.
+        $primeras = CreditFolderDetail::where('company_id', Auth::user()->company_id)
+            ->where('status', 'PENDIENTE')
+            ->selectRaw('code_folder_header, MIN(numero_cuota) as primera_pendiente')
+            ->groupBy('code_folder_header');
+
         $detalle = CreditFolderDetail::select(
             'credit_folder_details.*',
+            'orden.primera_pendiente',
+            'primera.date_vencimiento as vencimiento_primera',
             'credit_folder_headers.id as credit_folder_headers_id',
             DB::raw("CONCAT(customer.nombres, ' ', customer.apellidos) as nombre_completo"),
             'customer.numero_documento',
@@ -158,6 +189,13 @@ class DebitoAutomaticoComponent extends Component
             'tipo_ahorros.class as tipo_ahorro_class',
             'customer_tipo_ahorros.id as customer_tipo_ahorros_id',
         )
+            ->joinSub($primeras, 'orden', 'orden.code_folder_header', '=', 'credit_folder_details.code_folder_header')
+            ->join('credit_folder_details as primera', function ($join) {
+                $join->on('primera.company_id', '=', 'credit_folder_details.company_id')
+                    ->on('primera.code_folder_header', '=', 'orden.code_folder_header')
+                    ->on('primera.numero_cuota', '=', 'orden.primera_pendiente')
+                    ->where('primera.status', 'PENDIENTE');
+            })
             ->leftjoin('credit_folder_headers', 'credit_folder_details.code_folder_header', '=', 'credit_folder_headers.code')
             ->leftjoin('customer', 'credit_folder_headers.customer_id', '=', 'customer.id')
             ->leftjoin('customer_tipo_ahorros', 'customer.id', '=', 'customer_tipo_ahorros.customer_id')
@@ -176,7 +214,10 @@ class DebitoAutomaticoComponent extends Component
             ->where(function ($query) {
                 $query->whereRaw("tipo_ahorros.descargo_creditos = true OR tipo_ahorros.descargo_creditos IS NULL");
             })
-            ->orderBy('dias_mora', 'desc')
+            ->orderBy('vencimiento_primera')
+            ->orderBy('credit_folder_headers.id')
+            ->orderBy('credit_folder_details.numero_cuota')
+            ->orderBy('credit_folder_details.id')
             ->groupBy('credit_folder_details.id')
             ->paginate(50);
         return view('livewire.debito-automatico.debito-automatico-component', compact('detalle'));
