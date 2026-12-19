@@ -33,7 +33,7 @@
                     <th scope="col">Socio</th>
                     <th scope="col">Crédito</th>
                     <th scope="col">Vencimiento</th>
-                    <th scope="col" class="text-end">Valor de cuota</th>
+                    <th scope="col" class="text-end">A pagar sin mora</th>
                     <th scope="col">Cuenta de débito</th>
                     <th scope="col" class="text-end text-nowrap">Saldo disponible</th>
                     <th scope="col" class="text-end">Acciones</th>
@@ -60,23 +60,35 @@
                                 <small class="text-muted">Por vencer</small>
                             @endif
                         </td>
-                        <td class="importe" data-label="Valor de cuota">
-                            <strong>${{ number_format($det->valor_cuota, 2) }}</strong>
+                        <td class="importe" data-label="A pagar sin mora">
+                            <strong>${{ number_format($det->valor_cuota + $det->faltante_anterior_cuota - $det->saldo_anterior_cuota, 2) }}</strong>
                         </td>
                         <td data-label="Cuenta de débito">
-                            {{ $det->tipo_ahorro_name ?: 'Sin cuenta asociada' }}
-                            <small class="text-muted"><i class="far fa-clock me-1" aria-hidden="true"></i>{{ $det->status }}</small>
+                            @if ($det->opcionesDebito->count() > 1)
+                                <select class="form-select form-select-sm" style="min-width: 12rem; max-width: 23rem"
+                                        wire:model="cuentasElegidas.{{ $det->id }}"
+                                        aria-label="Cuenta para el crédito {{ $det->code_folder_header }}, letra {{ $det->numero_cuota }}">
+                                    <option value="">Selecciona una cuenta</option>
+                                    @foreach ($det->opcionesDebito as $opcion)
+                                        <option value="{{ $opcion->id }}">{{ $opcion->codigo }} · {{ $opcion->tipo_ahorro_name }} · ${{ number_format($opcion->saldo_disponible, 2) }}</option>
+                                    @endforeach
+                                </select>
+                            @elseif ($det->cuentaDebito)
+                                {{ $det->cuentaDebito->codigo }} · {{ $det->cuentaDebito->tipo_ahorro_name }}
+                            @else
+                                <small class="text-muted">Sin cuenta habilitada</small>
+                            @endif
                         </td>
                         <td class="importe text-end text-nowrap" data-label="Saldo disponible">
-                            @if ($det->customer_tipo_ahorros_id)
-                                <strong>${{ number_format($det->saldo_disponible, 2) }}</strong>
+                            @if ($det->cuentaDebito)
+                                <strong>${{ number_format($det->cuentaDebito->saldo_disponible, 2) }}</strong>
                             @else
                                 <span class="text-muted">—</span>
                             @endif
                         </td>
                         <td>
-                            <div class="pagos">
-                                @if ($det->tipo_ahorro_name && $det->numero_cuota > $det->primera_pendiente)
+                            <div class="pagos" wire:key="pagos-{{ $det->id }}-{{ optional($det->cuentaDebito)->id ?? 0 }}">
+                                @if ($det->opcionesDebito->isNotEmpty() && $det->numero_cuota > $det->primera_pendiente)
                                     <div class="text-start text-wrap">
                                         @if ($det->vencimiento_primera < $fechaInicio || $det->vencimiento_primera > $fechaFin)
                                             <button type="button" class="btn btn-outline-primary btn-sm"
@@ -88,13 +100,13 @@
                                         @endif
                                         <small class="text-muted">Vencimiento {{ $det->vencimiento_primera }}</small>
                                     </div>
-                                @elseif ($det->tipo_ahorro_name)
+                                @elseif ($det->cuentaDebito)
                                     <button type="button" class="btn btn-primary btn-sm" wire:loading.attr="disabled"
-                                            wire:click="debitoAutomaticonotificacion({{ $det->id }}, {{ $det->customer_tipo_ahorros_id }}, true)">
+                                            wire:click="debitoAutomaticonotificacion({{ $det->id }}, {{ $det->cuentaDebito->id }}, true)">
                                         Pagar con interés
                                     </button>
                                     <button type="button" class="btn btn-outline-danger btn-sm" wire:loading.attr="disabled"
-                                            wire:click="debitoAutomaticonotificacion({{ $det->id }}, {{ $det->customer_tipo_ahorros_id }}, false)">
+                                            wire:click="debitoAutomaticonotificacion({{ $det->id }}, {{ $det->cuentaDebito->id }}, false)">
                                         Pagar sin interés
                                     </button>
                                 @endif

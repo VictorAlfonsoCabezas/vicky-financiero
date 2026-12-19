@@ -1,0 +1,111 @@
+diff --git a/app/Http/Livewire/Cuentas/CuentasComponent.php b/app/Http/Livewire/Cuentas/CuentasComponent.php
+index 0546c99c..4c3b9d9c 100644
+--- a/app/Http/Livewire/Cuentas/CuentasComponent.php
++++ b/app/Http/Livewire/Cuentas/CuentasComponent.php
+@@ -235,12 +235,33 @@ class CuentasComponent extends Component
+         // Emitir evento a JavaScript
+         $this->dispatchBrowserEvent('mostrar-pdf', ['pdf' => $pdfBase64]);
+     }
+-    public function seleccionarCliente($id)
++    private function ultimoDebitoAutomatico(Customer $cliente)
+     {
+-        $this->customer_selec = $id;
++        return CustomerMovimiento::join('type_transactions as tipo', 'tipo.id', '=', 'customer_movimientos.type_transaction_id')
++            ->join('customer_tipo_ahorros as cuenta', 'cuenta.id', '=', 'customer_movimientos.customer_tipo_ahorro_id')
++            ->where('customer_movimientos.company_id', Auth::user()->company_id)
++            ->where('customer_movimientos.customer_code', $cliente->code)
++            ->where('cuenta.company_id', Auth::user()->company_id)
++            ->where('cuenta.customer_id', $cliente->id)->where('cuenta.status', true)
++            ->where('customer_movimientos.status', true)->where('tipo.name_corto', 'DEA')
++            ->orderByDesc('customer_movimientos.date_created')->orderByDesc('customer_movimientos.hour_created')
++            ->orderByDesc('customer_movimientos.id')->first(['customer_movimientos.*']);
++    }
++
++    private function mostrarCuentaDelSocio(Customer $cliente)
++    {
++        $this->customer_selec = $cliente->id;
+         $this->cuenta_selec = 0;
++        $debito = $this->ultimoDebitoAutomatico($cliente);
++        if ($debito) {
++            $this->cuentaSeleccionada($debito->customer_tipo_ahorro_id);
++        }
+     }
+ 
++    public function seleccionarCliente($id)
++    {
++        $this->mostrarCuentaDelSocio(Customer::where('company_id', Auth::user()->company_id)->findOrFail($id));
++    }
+     public function abrirModalTipo()
+     {
+         $this->confirmacionCuenta = '';
+@@ -2305,8 +2326,9 @@ class CuentasComponent extends Component
+     public function mount($customer_id)
+     {
+         if ($customer_id > 0) {
+-            $this->customer_selec = $customer_id;
++
+             $customerFind = Customer::where('company_id', Auth::user()->company_id)->findOrFail($customer_id);
++            $this->mostrarCuentaDelSocio($customerFind);
+             $this->search = $customerFind->numero_documento;
+         }
+         $tipoAhorros = TipoAhorros::where('company_id', Auth::user()->company_id)->where('status', true)->get();
+@@ -2410,6 +2432,7 @@ class CuentasComponent extends Component
+             ->where('status', true)
+             ->orderBy('created_at', 'DESC')
+             ->paginate(13);
++        $ultimoDebito = $cliente ? $this->ultimoDebitoAutomatico($cliente) : null;
+         if (isset($cliente->code)) {
+             if ($this->cuenta_selec > 0) {
+                 $detalle = CustomerMovimiento::select('customer_movimientos.*', 'type_transactions.name_corto')
+@@ -2454,6 +2477,6 @@ class CuentasComponent extends Component
+             $bancos = Bancos::where('company_id', $company->id)->where('tipo_cuenta_id', '=', 0)->where('status', true)->get();
+         }
+ 
+-        return view('livewire.cuentas.cuentas-component', compact('customer', 'cliente', 'cuentas', 'detalle', 'filesCuenta', 'company', 'clientesTodos', 'bancos'));
++        return view('livewire.cuentas.cuentas-component', compact('customer', 'cliente', 'cuentas', 'detalle', 'ultimoDebito', 'filesCuenta', 'company', 'clientesTodos', 'bancos'));
+     }
+ }
+diff --git a/resources/views/livewire/cuentas/cuentas-component.blade.php b/resources/views/livewire/cuentas/cuentas-component.blade.php
+index 5e570fa9..210e5dfa 100644
+--- a/resources/views/livewire/cuentas/cuentas-component.blade.php
++++ b/resources/views/livewire/cuentas/cuentas-component.blade.php
+@@ -113,6 +113,20 @@
+                             <i style="font-size:20px;" class="fa fa-fw fa-sitemap"></i>
+                         </a>
+                     </div>
++                    <div class="d-flex flex-wrap align-items-center gap-2 my-2">
++                        @if ($ultimoDebito)
++                            <button type="button" class="btn btn-sm btn-outline-primary text-start"
++                                    wire:click="cuentaSeleccionada({{ $ultimoDebito->customer_tipo_ahorro_id }})" wire:loading.attr="disabled">
++                                <i class="fas fa-receipt me-1" aria-hidden="true"></i>
++                                Último débito automático · DEA {{ $ultimoDebito->code }} · ${{ number_format($ultimoDebito->valor_movimiento, 2) }}
++                                · {{ $ultimoDebito->date_created }} · Cuenta {{ $cuentas->find($ultimoDebito->customer_tipo_ahorro_id)->codigo }}
++                                · Ver movimientos
++                            </button>
++                        @endif
++                        <button type="button" class="btn btn-sm btn-light ms-auto" wire:click="$refresh" wire:loading.attr="disabled">
++                            <i class="fas fa-sync-alt me-1" aria-hidden="true"></i>Actualizar movimientos
++                        </button>
++                    </div>
+                     <div class="savings-accounts">
+                         <button type="button" wire:click="abrirModalTipo" class="savings-add" data-bs-toggle="modal" data-bs-target="#modalGeneral"><i class="fa fa-plus mb-2"></i><span>Abrir cuenta</span></button>
+                         @foreach ($cuentas as $cue)
+@@ -182,7 +196,7 @@
+                     @endif
+ 
+                     @if ($this->cuenta_selec > 0)
+-                    <div class="table-responsive savings-movements">
++                    <div class="table-responsive savings-movements" wire:key="tabla-cuenta-{{ $cuenta_selec }}">
+                         <table class="table table-hover align-middle">
+                             <thead>
+                                 <tr>
+@@ -210,6 +224,9 @@
+                                     </td>
+                                     <td>
+                                         <small>{{ $det->comprobante }}</small>
++                                        @if ($det->name_corto === 'DEA')
++                                            <span class="d-block text-nowrap fw-bold">DEA {{ $det->code }}</span>
++                                        @endif
+                                     </td>
+                                     <td style="width: 280px;">
+                                         <small>{{ $det->observation }}</small>

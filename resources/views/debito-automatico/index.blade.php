@@ -43,22 +43,54 @@
         }
     });
     window.addEventListener('notificarAccion', function (event) {
-        var id = event.detail.id;
-        var customer_tipo_id = event.detail.customer_tipo_id;
-        var mora = event.detail.mora;
-        var letra = event.detail.letra;
-        var cabecera = event.detail.cabecera;
-
+        const d = event.detail;
+        const dinero = centavos => '$' + (centavos / 100).toFixed(2);
+        const ajuste = d.total - d.cuota - d.interes;
+        const fila = (nombre, valor) => '<div class="d-flex justify-content-between mb-1"><span>' +
+            nombre + '</span><strong>' + dinero(valor) + '</strong></div>';
+        const limite = Math.min(d.saldo, d.total);
+        const contenido = document.createElement('div');
+        contenido.className = 'text-start fs-6';
+        contenido.innerHTML = '<p class="text-muted mb-3"></p>' +
+            fila('Saldo disponible', d.saldo) + fila('Cuota', d.cuota) +
+            (ajuste ? fila(ajuste > 0 ? 'Faltante anterior' : 'Saldo a favor', ajuste) : '') +
+            fila('Interés de mora', d.interes) + fila('Total por pagar', d.total) +
+            '<label for="valorDebito" class="form-label mt-3 fw-bold">Valor a debitar</label>' +
+            '<div class="input-group mb-3"><span class="input-group-text">$</span>' +
+            '<input id="valorDebito" class="form-control" inputmode="decimal" autocomplete="off"></div>' +
+            '<div class="bg-light rounded p-3" aria-live="polite"></div>';
+        contenido.querySelector('p').textContent = (d.socio || '') + ' · Crédito ' + d.credito + ' · Letra #' + d.numero;
+        const cuenta = document.createElement('div');
+        cuenta.className = 'fw-bold text-dark mt-2';
+        cuenta.textContent = 'Cuenta de débito · ' + d.cuenta;
+        contenido.querySelector('p').appendChild(cuenta);
+        const campo = contenido.querySelector('input');
+        const resumen = contenido.lastElementChild;
+        const centavos = () => {
+            const valor = campo.value.trim().replace(',', '.');
+            return /^\d{1,10}(\.\d{1,2})?$/.test(valor) ? Math.round(Number(valor) * 100) : 0;
+        };
+        campo.value = (Math.max(0, d.total) / 100).toFixed(2);
+        function actualizar() {
+            const pago = centavos();
+            const valido = pago > 0 && pago <= limite;
+            campo.classList.toggle('is-invalid', !valido);
+            resumen.innerHTML = valido ? fila('Saldo después del débito', d.saldo - pago) +
+                fila('Faltante a la siguiente letra', d.total - pago) +
+                (pago < d.total ? '<small>Esta letra quedará pagada. Si es la última, se creará otra por el faltante.</small>' : '')
+                : (limite <= 0 ? 'No hay saldo o deuda disponible.' : 'Ingresa un valor entre $0.01 y ' + dinero(limite) + '.');
+            return valido;
+        }
+        campo.addEventListener('input', actualizar);
+        actualizar();
         Swal.fire({
-            title: mora ? 'Confirmar pago con interés' : 'Confirmar pago sin interés',
-            text: '¿Deseas pagar la cuota #' + letra.numero_cuota + ' de ' + cabecera.customer_name + '?',
-            icon: 'question',
-            showCancelButton: true,
-            confirmButtonText: 'Aceptar',
-            cancelButtonText: 'Cancelar'
-        }).then((result) => {
+            title: d.mora ? 'Pago con interés de mora' : 'Pago sin interés de mora',
+            html: contenido, focusConfirm: false, showCancelButton: true,
+            confirmButtonText: 'Confirmar débito', cancelButtonText: 'Cancelar',
+            preConfirm: () => actualizar() ? (centavos() / 100).toFixed(2) : false
+        }).then(result => {
             if (result.value) {
-                Livewire.emit('debitoAutomatico', id, customer_tipo_id, mora);
+                Livewire.emit('debitoAutomatico', d.id, d.customer_tipo_id, d.mora, result.value, d.total);
             }
         });
     });
