@@ -165,12 +165,46 @@ class AsientoDebitoAutomaticoTest extends TestCase
             ->orderBy('asientos_header_id')->pluck('debe_haber')->all());
     }
 
-    public function test_sin_caja_en_pca_no_se_utiliza_un_banco()
+    public function test_usa_la_cuenta_comun_configurada_y_el_debe_de_dea()
+    {
+        DB::statement("INSERT INTO plan_cuentas VALUES (8,1,'2.9.90.90.25',null,null,null,1),
+            (9,1,'2.1.02',null,null,null,1)");
+        DB::table('config_plan_detalle')->where('id',1)->update(['plan_cuentas_id'=>9]);
+        DB::table('config_plan_detalle')->where('id',7)->update(['plan_cuentas_id'=>8]);
+        DB::statement("INSERT INTO config_plan_detalle VALUES (10,1,1,8,0,'valor_movimiento',null,1)");
+        DB::table('tipo_ahorros')->update(['config_plan_retiro_id'=>2]);
+        $resultado = AsientosHeader::recalcularAsientos(1);
+        $this->assertSame('200', $resultado['code'], $resultado['msg']);
+        $this->assertEquals([9,8], AsientosHeader::find($resultado['egreso_id'])->detalles->pluck('plan_cuentas_id')->all());
+        $this->assertEquals([8,2,4,5], AsientosHeader::find($resultado['ingreso_id'])->detalles->pluck('plan_cuentas_id')->all());
+    }
+
+    public function test_regularizacion_muestra_el_codigo_configurado()
+    {
+        $this->prepararHistorico();
+        DB::table('plan_cuentas')->where('id',6)->update(['codigo'=>'2.9.90.90.25']);
+        $vista = \App\Services\RegularizarDebitoAutomatico::revisar(1295);
+        $this->assertStringContainsString('2.9.90.90.25', $vista['texto']);
+        $this->assertStringNotContainsString('1.1.01.05.01', $vista['texto']);
+    }
+
+    public function test_rechaza_contrapartidas_ambiguas_duplicadas_o_de_otra_empresa()
+    {
+        DB::table('plan_cuentas')->where('id',7)->update(['banco_id'=>null]);
+        $this->assertSame('204', AsientosHeader::recalcularAsientos(1)['code']);
+        DB::table('config_plan_detalle')->where('id',8)->update(['plan_cuentas_id'=>6]);
+        $this->assertSame('204', AsientosHeader::recalcularAsientos(1)['code']);
+        DB::table('plan_cuentas')->where('id',6)->update(['company_id'=>2]);
+        $this->assertSame('204', AsientosHeader::recalcularAsientos(1)['code']);
+        $this->assertSame(0, AsientosHeader::count());
+    }
+
+    public function test_sin_contrapartida_en_pca_no_se_utiliza_un_banco()
     {
         DB::table('config_plan_detalle')->where('id',7)->update(['status'=>0]);
         $resultado = AsientosHeader::recalcularAsientos(1);
         $this->assertSame('204', $resultado['code']);
-        $this->assertStringContainsString('Caja General', $resultado['msg']);
+        $this->assertStringContainsString('/configuracion-cuenta', $resultado['msg']);
         $this->assertEquals(0, AsientosHeader::count());
     }
 

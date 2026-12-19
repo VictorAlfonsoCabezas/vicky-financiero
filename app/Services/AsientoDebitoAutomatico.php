@@ -9,7 +9,6 @@ use App\Models\CreditFolderDetail;
 use App\Models\CreditFolderHeader;
 use App\Models\CustomerMovimiento;
 use App\Models\CustomerTipoAhorros;
-use App\Models\PlanCuentas;
 use App\Models\TipoAhorros;
 use App\Models\TypeTransaction;
 use Illuminate\Support\Facades\DB;
@@ -117,43 +116,41 @@ class AsientoDebitoAutomatico
         $empresa = $dea->company_id;
         $cuenta = CustomerTipoAhorros::where('company_id', $empresa)->where('customer_id', $credito->customer_id)
             ->findOrFail($dea->customer_tipo_ahorro_id);
-        $tipo = TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
+        TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
         $config = self::plantilla($empresa, $dea->type_transaction_id);
-        $retiro = $tipo->config_plan_retiro_id
-            ? ConfigPlanHeader::where('company_id', $empresa)->where('status', true)->findOrFail($tipo->config_plan_retiro_id)
-            : $config;
         $pago = self::plantilla($empresa, $pca->type_transaction_id);
+        $puente = self::contrapartida($config, $pago);
         [$lineas, $haberCentavos] = self::distribuir($cuota, $credito->cuotas_pagar * 30,
-            self::cuentas($retiro, true), self::cuentas($pago, false));
-
-        $caja = self::cajaGeneral($config, false);
-        if ($caja != self::cajaGeneral($pago, true)) {
-            throw new \DomainException('DEA y PCA deben compartir la misma cuenta de Caja General.');
+            self::cuentas($config, true), self::cuentas($pago, false));
+        if (in_array($puente->id, array_column($lineas, 'plan_cuentas_id'))) {
+            throw new \DomainException('La contrapartida debe ser distinta de las cuentas de ahorro y del desglose del crédito.');
         }
+
         $total = (int) round($cuota->valor_pagado * 100);
-        $contrapartida = ['plan_cuentas_id' => $caja, 'valor' => $total / 100];
+        $contrapartida = ['plan_cuentas_id' => $puente->id, 'valor' => $total / 100];
         $ahorro = array_shift($lineas);
         array_unshift($lineas, $contrapartida + ['debe_haber' => true]);
         return [
             'DEA' => [$config, [$ahorro, $contrapartida + ['debe_haber' => false]], $total],
             'PCA' => [$pago, $lineas, $haberCentavos],
+            'codigo_contrapartida' => $puente->codigo,
         ];
     }
 
-    private static function cajaGeneral($config, bool $debe)
+    private static function contrapartida($dea, $pca)
     {
-        $cuentas = ConfigPlanDetalle::from('config_plan_detalle as d')
-            ->join('plan_cuentas as p', 'p.id', '=', 'd.plan_cuentas_id')
-            ->where('d.company_id', $config->company_id)->where('p.company_id', $config->company_id)
-            ->where('d.config_plan_header_id', $config->id)->where('d.debe_haber', $debe)
-            ->where('d.status', true)->where('p.status', true)->whereNull('p.banco_id')
-            ->where('p.codigo', '1.1.01.05.01')->where('d.campo_foraneo', 'valor_movimiento')
-            ->pluck('p.id');
-        if ($cuentas->count() !== 1) {
-            $lado = $debe ? 'Debe de PCA' : 'Haber de DEA';
-            throw new \DomainException("Configura una sola Caja General activa (1.1.01.05.01) en el $lado.");
+        // Las dos plantillas deben referenciar la misma cuenta para el importe completo.
+        $haber = self::cuentas($dea, false)->where('campo_foraneo', 'valor_movimiento')->groupBy('id');
+        $debe = self::cuentas($pca, true)->where('campo_foraneo', 'valor_movimiento')->groupBy('id');
+        $comunes = $haber->keys()->intersect($debe->keys());
+        if ($comunes->isEmpty()) {
+            throw new \DomainException('En /configuracion-cuenta, asigna la misma cuenta activa sin banco al Haber de DEA y al Debe de PCA con origen valor_movimiento.');
         }
-        return $cuentas->first();
+        $id = $comunes->first();
+        if ($comunes->count() !== 1 || $haber->get($id)->count() !== 1 || $debe->get($id)->count() !== 1) {
+            throw new \DomainException('En /configuracion-cuenta, deja una única contrapartida común sin repetir en el Haber de DEA y el Debe de PCA.');
+        }
+        return $haber->get($id)->first();
     }
 
     private static function plantilla($empresa, $tipo)
@@ -172,15 +169,14 @@ class AsientoDebitoAutomatico
             ->where('d.company_id', $config->company_id)->where('p.company_id', $config->company_id)
             ->where('d.config_plan_header_id', $config->id)->where('d.debe_haber', $debe)
             ->where('d.status', true)->where('p.status', true)->whereNull('p.banco_id')
-            ->where('p.codigo', 'not like', '1.1.01%')->where('p.codigo', 'not like', '1.1.03%')
-            ->get(['p.id', 'p.tiempo_inicio', 'p.tiempo_fin', 'd.campo', 'd.campo_foraneo']);
+            ->get(['p.id', 'p.codigo', 'p.tiempo_inicio', 'p.tiempo_fin', 'd.campo', 'd.campo_foraneo']);
     }
 
     private static function distribuir($cuota, int $dias, $debe, $haber): array
     {
         $total = (int) round($cuota->valor_pagado * 100);
         if ($total <= 0 || count($debe) !== 1 || $debe->first()->campo_foraneo !== 'valor_movimiento') {
-            throw new \DomainException('Revisa el importe y la cuenta de ahorro del Debe.');
+            throw new \DomainException('Revisa el importe y la cuenta de ahorro del Debe de DEA en /configuracion-cuenta.');
         }
         $ahorro = $debe->first()->id;
         $lineas = [['plan_cuentas_id' => $ahorro, 'debe_haber' => true, 'valor' => $total / 100]];

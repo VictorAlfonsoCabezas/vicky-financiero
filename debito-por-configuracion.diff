@@ -1,0 +1,162 @@
+diff --git a/app/Services/AsientoDebitoAutomatico.php b/app/Services/AsientoDebitoAutomatico.php
+index 82181898..69f4f8fa 100644
+--- a/app/Services/AsientoDebitoAutomatico.php
++++ b/app/Services/AsientoDebitoAutomatico.php
+@@ -9,7 +9,6 @@ use App\Models\CreditFolderDetail;
+ use App\Models\CreditFolderHeader;
+ use App\Models\CustomerMovimiento;
+ use App\Models\CustomerTipoAhorros;
+-use App\Models\PlanCuentas;
+ use App\Models\TipoAhorros;
+ use App\Models\TypeTransaction;
+ use Illuminate\Support\Facades\DB;
+@@ -117,43 +116,41 @@ class AsientoDebitoAutomatico
+         $empresa = $dea->company_id;
+         $cuenta = CustomerTipoAhorros::where('company_id', $empresa)->where('customer_id', $credito->customer_id)
+             ->findOrFail($dea->customer_tipo_ahorro_id);
+-        $tipo = TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
++        TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
+         $config = self::plantilla($empresa, $dea->type_transaction_id);
+-        $retiro = $tipo->config_plan_retiro_id
+-            ? ConfigPlanHeader::where('company_id', $empresa)->where('status', true)->findOrFail($tipo->config_plan_retiro_id)
+-            : $config;
+         $pago = self::plantilla($empresa, $pca->type_transaction_id);
++        $puente = self::contrapartida($config, $pago);
+         [$lineas, $haberCentavos] = self::distribuir($cuota, $credito->cuotas_pagar * 30,
+-            self::cuentas($retiro, true), self::cuentas($pago, false));
+-
+-        $caja = self::cajaGeneral($config, false);
+-        if ($caja != self::cajaGeneral($pago, true)) {
+-            throw new \DomainException('DEA y PCA deben compartir la misma cuenta de Caja General.');
++            self::cuentas($config, true), self::cuentas($pago, false));
++        if (in_array($puente->id, array_column($lineas, 'plan_cuentas_id'))) {
++            throw new \DomainException('La contrapartida debe ser distinta de las cuentas de ahorro y del desglose del crédito.');
+         }
++
+         $total = (int) round($cuota->valor_pagado * 100);
+-        $contrapartida = ['plan_cuentas_id' => $caja, 'valor' => $total / 100];
++        $contrapartida = ['plan_cuentas_id' => $puente->id, 'valor' => $total / 100];
+         $ahorro = array_shift($lineas);
+         array_unshift($lineas, $contrapartida + ['debe_haber' => true]);
+         return [
+             'DEA' => [$config, [$ahorro, $contrapartida + ['debe_haber' => false]], $total],
+             'PCA' => [$pago, $lineas, $haberCentavos],
++            'codigo_contrapartida' => $puente->codigo,
+         ];
+     }
+ 
+-    private static function cajaGeneral($config, bool $debe)
++    private static function contrapartida($dea, $pca)
+     {
+-        $cuentas = ConfigPlanDetalle::from('config_plan_detalle as d')
+-            ->join('plan_cuentas as p', 'p.id', '=', 'd.plan_cuentas_id')
+-            ->where('d.company_id', $config->company_id)->where('p.company_id', $config->company_id)
+-            ->where('d.config_plan_header_id', $config->id)->where('d.debe_haber', $debe)
+-            ->where('d.status', true)->where('p.status', true)->whereNull('p.banco_id')
+-            ->where('p.codigo', '1.1.01.05.01')->where('d.campo_foraneo', 'valor_movimiento')
+-            ->pluck('p.id');
+-        if ($cuentas->count() !== 1) {
+-            $lado = $debe ? 'Debe de PCA' : 'Haber de DEA';
+-            throw new \DomainException("Configura una sola Caja General activa (1.1.01.05.01) en el $lado.");
++        // Las dos plantillas deben referenciar la misma cuenta para el importe completo.
++        $haber = self::cuentas($dea, false)->where('campo_foraneo', 'valor_movimiento')->groupBy('id');
++        $debe = self::cuentas($pca, true)->where('campo_foraneo', 'valor_movimiento')->groupBy('id');
++        $comunes = $haber->keys()->intersect($debe->keys());
++        if ($comunes->isEmpty()) {
++            throw new \DomainException('En /configuracion-cuenta, asigna la misma cuenta activa sin banco al Haber de DEA y al Debe de PCA con origen valor_movimiento.');
++        }
++        $id = $comunes->first();
++        if ($comunes->count() !== 1 || $haber->get($id)->count() !== 1 || $debe->get($id)->count() !== 1) {
++            throw new \DomainException('En /configuracion-cuenta, deja una única contrapartida común sin repetir en el Haber de DEA y el Debe de PCA.');
+         }
+-        return $cuentas->first();
++        return $haber->get($id)->first();
+     }
+ 
+     private static function plantilla($empresa, $tipo)
+@@ -172,15 +169,14 @@ class AsientoDebitoAutomatico
+             ->where('d.company_id', $config->company_id)->where('p.company_id', $config->company_id)
+             ->where('d.config_plan_header_id', $config->id)->where('d.debe_haber', $debe)
+             ->where('d.status', true)->where('p.status', true)->whereNull('p.banco_id')
+-            ->where('p.codigo', 'not like', '1.1.01%')->where('p.codigo', 'not like', '1.1.03%')
+-            ->get(['p.id', 'p.tiempo_inicio', 'p.tiempo_fin', 'd.campo', 'd.campo_foraneo']);
++            ->get(['p.id', 'p.codigo', 'p.tiempo_inicio', 'p.tiempo_fin', 'd.campo', 'd.campo_foraneo']);
+     }
+ 
+     private static function distribuir($cuota, int $dias, $debe, $haber): array
+     {
+         $total = (int) round($cuota->valor_pagado * 100);
+         if ($total <= 0 || count($debe) !== 1 || $debe->first()->campo_foraneo !== 'valor_movimiento') {
+-            throw new \DomainException('Revisa el importe y la cuenta de ahorro del Debe.');
++            throw new \DomainException('Revisa el importe y la cuenta de ahorro del Debe de DEA en /configuracion-cuenta.');
+         }
+         $ahorro = $debe->first()->id;
+         $lineas = [['plan_cuentas_id' => $ahorro, 'debe_haber' => true, 'valor' => $total / 100]];
+diff --git a/app/Services/RegularizarDebitoAutomatico.php b/app/Services/RegularizarDebitoAutomatico.php
+index e4ece052..f6020374 100644
+--- a/app/Services/RegularizarDebitoAutomatico.php
++++ b/app/Services/RegularizarDebitoAutomatico.php
+@@ -78,8 +78,8 @@ class RegularizarDebitoAutomatico
+             if ($anterior) {
+                 $texto .= "Se desactivará el asiento descuadrado #$anterior->id y sus líneas. ";
+             }
+-            $texto .= sprintf('Se generará un egreso DEA separado con Caja General 1.1.01.05.01. El ingreso PCA #%d tendrá %d líneas. Debe $%.2f, Haber $%.2f, diferencia $%.2f. No se volverá a cobrar.',
+-                $id, count($lineas), $debe / 100, $haber / 100, abs($debe - $haber) / 100);
++            $texto .= sprintf('Se generará un egreso DEA separado con la contrapartida %s. El ingreso PCA #%d tendrá %d líneas. Debe $%.2f, Haber $%.2f, diferencia $%.2f. No se volverá a cobrar.',
++                $planes['codigo_contrapartida'], $id, count($lineas), $debe / 100, $haber / 100, abs($debe - $haber) / 100);
+             $detallePrevio = $anterior ? $anterior->detalles()->lockForUpdate()->get()->toArray() : [];
+             $firma = hash_hmac('sha256', serialize([$empresa, Auth::id(), $texto, $config->id, $lineas, $planes['DEA'][0]->id, $planes['DEA'][1], $detallePrevio,
+                 $asiento->getAttributes(), optional($anterior)->updated_at, $dea->getAttributes(), $pca->getAttributes()]), config('app.key'));
+diff --git a/tests/Feature/AsientoDebitoAutomaticoTest.php b/tests/Feature/AsientoDebitoAutomaticoTest.php
+index c4edce1b..24bff234 100644
+--- a/tests/Feature/AsientoDebitoAutomaticoTest.php
++++ b/tests/Feature/AsientoDebitoAutomaticoTest.php
+@@ -165,12 +165,46 @@ class AsientoDebitoAutomaticoTest extends TestCase
+             ->orderBy('asientos_header_id')->pluck('debe_haber')->all());
+     }
+ 
+-    public function test_sin_caja_en_pca_no_se_utiliza_un_banco()
++    public function test_usa_la_cuenta_comun_configurada_y_el_debe_de_dea()
++    {
++        DB::statement("INSERT INTO plan_cuentas VALUES (8,1,'2.9.90.90.25',null,null,null,1),
++            (9,1,'2.1.02',null,null,null,1)");
++        DB::table('config_plan_detalle')->where('id',1)->update(['plan_cuentas_id'=>9]);
++        DB::table('config_plan_detalle')->where('id',7)->update(['plan_cuentas_id'=>8]);
++        DB::statement("INSERT INTO config_plan_detalle VALUES (10,1,1,8,0,'valor_movimiento',null,1)");
++        DB::table('tipo_ahorros')->update(['config_plan_retiro_id'=>2]);
++        $resultado = AsientosHeader::recalcularAsientos(1);
++        $this->assertSame('200', $resultado['code'], $resultado['msg']);
++        $this->assertEquals([9,8], AsientosHeader::find($resultado['egreso_id'])->detalles->pluck('plan_cuentas_id')->all());
++        $this->assertEquals([8,2,4,5], AsientosHeader::find($resultado['ingreso_id'])->detalles->pluck('plan_cuentas_id')->all());
++    }
++
++    public function test_regularizacion_muestra_el_codigo_configurado()
++    {
++        $this->prepararHistorico();
++        DB::table('plan_cuentas')->where('id',6)->update(['codigo'=>'2.9.90.90.25']);
++        $vista = \App\Services\RegularizarDebitoAutomatico::revisar(1295);
++        $this->assertStringContainsString('2.9.90.90.25', $vista['texto']);
++        $this->assertStringNotContainsString('1.1.01.05.01', $vista['texto']);
++    }
++
++    public function test_rechaza_contrapartidas_ambiguas_duplicadas_o_de_otra_empresa()
++    {
++        DB::table('plan_cuentas')->where('id',7)->update(['banco_id'=>null]);
++        $this->assertSame('204', AsientosHeader::recalcularAsientos(1)['code']);
++        DB::table('config_plan_detalle')->where('id',8)->update(['plan_cuentas_id'=>6]);
++        $this->assertSame('204', AsientosHeader::recalcularAsientos(1)['code']);
++        DB::table('plan_cuentas')->where('id',6)->update(['company_id'=>2]);
++        $this->assertSame('204', AsientosHeader::recalcularAsientos(1)['code']);
++        $this->assertSame(0, AsientosHeader::count());
++    }
++
++    public function test_sin_contrapartida_en_pca_no_se_utiliza_un_banco()
+     {
+         DB::table('config_plan_detalle')->where('id',7)->update(['status'=>0]);
+         $resultado = AsientosHeader::recalcularAsientos(1);
+         $this->assertSame('204', $resultado['code']);
+-        $this->assertStringContainsString('Caja General', $resultado['msg']);
++        $this->assertStringContainsString('/configuracion-cuenta', $resultado['msg']);
+         $this->assertEquals(0, AsientosHeader::count());
+     }
+ 
