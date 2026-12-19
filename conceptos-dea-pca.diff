@@ -1,0 +1,79 @@
+diff --git a/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php b/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php
+index 40aa56a9..c3d7fa66 100644
+--- a/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php
++++ b/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php
+@@ -85,10 +85,10 @@ class DebitoAutomaticoComponent extends Component
+             $revision = !empty($resultado['warning']);
+             $color = $revision ? 'warning' : 'success';
+             $mensaje = isset($resultado['egreso_id'], $resultado['ingreso_id'])
+-                ? "Pago realizado. Egreso #{$resultado['egreso_id']} e ingreso #{$resultado['ingreso_id']}."
++                ? "Pago realizado. DEA #{$resultado['egreso_id']} y PCA #{$resultado['ingreso_id']}."
+                 : 'Débito automático realizado correctamente.';
+             if ($revision) {
+-                $mensaje .= " Revisa el ingreso en /asientos. No repitas el débito.";
++                $mensaje .= " Revisa el asiento PCA en /asientos. No repitas el débito.";
+             }
+         } catch (\DomainException $e) {
+             $color = 'danger';
+diff --git a/app/Services/AsientoDebitoAutomatico.php b/app/Services/AsientoDebitoAutomatico.php
+index 69edfa83..3e0ec125 100644
+--- a/app/Services/AsientoDebitoAutomatico.php
++++ b/app/Services/AsientoDebitoAutomatico.php
+@@ -66,14 +66,14 @@ class AsientoDebitoAutomatico
+                 }
+ 
+                 $egreso = self::guardar($dea, $porMovimiento->get($dea->id), $planes['DEA'],
+-                    "EGRESO DEA $dea->code · Débito automático · Cuota $cuota->numero_cuota");
++                    "DEA $dea->code · Débito automático · Cuota $cuota->numero_cuota");
+                 $ingreso = self::guardar($pca, $porMovimiento->get($pca->id), $planes['PCA'],
+-                    "INGRESO PCA $pca->code · Pago automático · Cuota $cuota->numero_cuota");
++                    "PCA $pca->code · Pago automático · Cuota $cuota->numero_cuota");
+                 $ids = ['egreso_id' => $egreso->id, 'ingreso_id' => $ingreso->id];
+                 if (!AsientosHeader::estaCuadrado($ingreso->id)) {
+                     return AsientosHeader::advertirDescuadre($ingreso) + $ids;
+                 }
+-                return ['code' => '200', 'msg' => "Egreso #$egreso->id e ingreso #$ingreso->id cuadrados."] + $ids;
++                return ['code' => '200', 'msg' => "Asientos DEA #$egreso->id y PCA #$ingreso->id cuadrados."] + $ids;
+             });
+         } catch (\DomainException $e) {
+             return ['code' => '204', 'msg' => $e->getMessage()];
+diff --git a/app/Services/RegularizarDebitoAutomatico.php b/app/Services/RegularizarDebitoAutomatico.php
+index f6020374..1d37f70e 100644
+--- a/app/Services/RegularizarDebitoAutomatico.php
++++ b/app/Services/RegularizarDebitoAutomatico.php
+@@ -78,7 +78,7 @@ class RegularizarDebitoAutomatico
+             if ($anterior) {
+                 $texto .= "Se desactivará el asiento descuadrado #$anterior->id y sus líneas. ";
+             }
+-            $texto .= sprintf('Se generará un egreso DEA separado con la contrapartida %s. El ingreso PCA #%d tendrá %d líneas. Debe $%.2f, Haber $%.2f, diferencia $%.2f. No se volverá a cobrar.',
++            $texto .= sprintf('Se generará un asiento DEA separado con la contrapartida %s. El asiento PCA #%d tendrá %d líneas. Debe $%.2f, Haber $%.2f, diferencia $%.2f. No se volverá a cobrar.',
+                 $planes['codigo_contrapartida'], $id, count($lineas), $debe / 100, $haber / 100, abs($debe - $haber) / 100);
+             $detallePrevio = $anterior ? $anterior->detalles()->lockForUpdate()->get()->toArray() : [];
+             $firma = hash_hmac('sha256', serialize([$empresa, Auth::id(), $texto, $config->id, $lineas, $planes['DEA'][0]->id, $planes['DEA'][1], $detallePrevio,
+diff --git a/tests/Feature/AsientoDebitoAutomaticoTest.php b/tests/Feature/AsientoDebitoAutomaticoTest.php
+index 0d3a9aef..0957b1db 100644
+--- a/tests/Feature/AsientoDebitoAutomaticoTest.php
++++ b/tests/Feature/AsientoDebitoAutomaticoTest.php
+@@ -185,6 +185,22 @@ class AsientoDebitoAutomaticoTest extends TestCase
+         $this->assertEquals(0, AsientosHeader::count());
+     }
+ 
++    public function test_cada_asiento_usa_el_concepto_de_su_plantilla_al_crear_y_recalcular()
++    {
++        foreach ([[3,2],[2,3]] as [$dea,$pca]) {
++            DB::table('config_plan_header')->where('id',1)->update(['concepto_id'=>$dea]);
++            DB::table('config_plan_header')->where('id',2)->update(['concepto_id'=>$pca]);
++            $resultado = AsientosHeader::recalcularAsientos(2);
++            $this->assertSame('200', $resultado['code']);
++            foreach ([1=>[$dea,'DEA'],2=>[$pca,'PCA']] as $id=>[$concepto,$codigo]) {
++                $asiento = AsientosHeader::where('customer_movimiento_id',$id)->firstOrFail();
++                $this->assertEquals($concepto, $asiento->concepto_id);
++                $this->assertEquals($id, $asiento->config_plan_header_id);
++                $this->assertStringStartsWith($codigo.' ', $asiento->descripcion);
++            }
++        }
++    }
++
+     public function test_reproduce_la_cuota_13_con_diferencia_solo_en_el_ingreso()
+     {
+         $this->configurarHaberRepetido();

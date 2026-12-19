@@ -85,10 +85,10 @@ class DebitoAutomaticoComponent extends Component
             $revision = !empty($resultado['warning']);
             $color = $revision ? 'warning' : 'success';
             $mensaje = isset($resultado['egreso_id'], $resultado['ingreso_id'])
-                ? "Pago realizado. Egreso #{$resultado['egreso_id']} e ingreso #{$resultado['ingreso_id']}."
+                ? "Pago realizado. DEA #{$resultado['egreso_id']} y PCA #{$resultado['ingreso_id']}."
                 : 'Débito automático realizado correctamente.';
             if ($revision) {
-                $mensaje .= " Revisa el ingreso en /asientos. No repitas el débito.";
+                $mensaje .= " Revisa el asiento PCA en /asientos. No repitas el débito.";
             }
         } catch (\DomainException $e) {
             $color = 'danger';

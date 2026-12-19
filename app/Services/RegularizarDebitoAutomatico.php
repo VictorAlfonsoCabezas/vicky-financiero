@@ -78,7 +78,7 @@ class RegularizarDebitoAutomatico
             if ($anterior) {
                 $texto .= "Se desactivará el asiento descuadrado #$anterior->id y sus líneas. ";
             }
-            $texto .= sprintf('Se generará un egreso DEA separado con la contrapartida %s. El ingreso PCA #%d tendrá %d líneas. Debe $%.2f, Haber $%.2f, diferencia $%.2f. No se volverá a cobrar.',
+            $texto .= sprintf('Se generará un asiento DEA separado con la contrapartida %s. El asiento PCA #%d tendrá %d líneas. Debe $%.2f, Haber $%.2f, diferencia $%.2f. No se volverá a cobrar.',
                 $planes['codigo_contrapartida'], $id, count($lineas), $debe / 100, $haber / 100, abs($debe - $haber) / 100);
             $detallePrevio = $anterior ? $anterior->detalles()->lockForUpdate()->get()->toArray() : [];
             $firma = hash_hmac('sha256', serialize([$empresa, Auth::id(), $texto, $config->id, $lineas, $planes['DEA'][0]->id, $planes['DEA'][1], $detallePrevio,

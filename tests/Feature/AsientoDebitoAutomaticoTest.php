@@ -185,6 +185,22 @@ class AsientoDebitoAutomaticoTest extends TestCase
         $this->assertEquals(0, AsientosHeader::count());
     }
 
+    public function test_cada_asiento_usa_el_concepto_de_su_plantilla_al_crear_y_recalcular()
+    {
+        foreach ([[3,2],[2,3]] as [$dea,$pca]) {
+            DB::table('config_plan_header')->where('id',1)->update(['concepto_id'=>$dea]);
+            DB::table('config_plan_header')->where('id',2)->update(['concepto_id'=>$pca]);
+            $resultado = AsientosHeader::recalcularAsientos(2);
+            $this->assertSame('200', $resultado['code']);
+            foreach ([1=>[$dea,'DEA'],2=>[$pca,'PCA']] as $id=>[$concepto,$codigo]) {
+                $asiento = AsientosHeader::where('customer_movimiento_id',$id)->firstOrFail();
+                $this->assertEquals($concepto, $asiento->concepto_id);
+                $this->assertEquals($id, $asiento->config_plan_header_id);
+                $this->assertStringStartsWith($codigo.' ', $asiento->descripcion);
+            }
+        }
+    }
+
     public function test_reproduce_la_cuota_13_con_diferencia_solo_en_el_ingreso()
     {
         $this->configurarHaberRepetido();

@@ -66,14 +66,14 @@ class AsientoDebitoAutomatico
                 }
 
                 $egreso = self::guardar($dea, $porMovimiento->get($dea->id), $planes['DEA'],
-                    "EGRESO DEA $dea->code · Débito automático · Cuota $cuota->numero_cuota");
+                    "DEA $dea->code · Débito automático · Cuota $cuota->numero_cuota");
                 $ingreso = self::guardar($pca, $porMovimiento->get($pca->id), $planes['PCA'],
-                    "INGRESO PCA $pca->code · Pago automático · Cuota $cuota->numero_cuota");
+                    "PCA $pca->code · Pago automático · Cuota $cuota->numero_cuota");
                 $ids = ['egreso_id' => $egreso->id, 'ingreso_id' => $ingreso->id];
                 if (!AsientosHeader::estaCuadrado($ingreso->id)) {
                     return AsientosHeader::advertirDescuadre($ingreso) + $ids;
                 }
-                return ['code' => '200', 'msg' => "Egreso #$egreso->id e ingreso #$ingreso->id cuadrados."] + $ids;
+                return ['code' => '200', 'msg' => "Asientos DEA #$egreso->id y PCA #$ingreso->id cuadrados."] + $ids;
             });
         } catch (\DomainException $e) {
             return ['code' => '204', 'msg' => $e->getMessage()];
