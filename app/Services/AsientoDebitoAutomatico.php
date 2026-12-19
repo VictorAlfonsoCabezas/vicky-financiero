@@ -58,7 +58,7 @@ class AsientoDebitoAutomatico
                     ? ConfigPlanHeader::where('company_id', $empresa)->where('status', true)->findOrFail($tipo->config_plan_retiro_id)
                     : $config;
                 $pago = self::plantilla($empresa, $pca->type_transaction_id);
-                $lineas = self::distribuir($cuota, $credito->cuotas_pagar * 30,
+                [$lineas, $haberCentavos] = self::distribuir($cuota, $credito->cuotas_pagar * 30,
                     self::cuentas($retiro, true), self::cuentas($pago, false));
 
                 $existentes = AsientosHeader::where('company_id', $empresa)->where('status', true)
@@ -84,8 +84,14 @@ class AsientoDebitoAutomatico
                         'user_created' => $dea->user_created_id, 'observacion' => $asiento->descripcion, 'status' => true,
                     ]);
                 }
-                if (!AsientosHeader::estaCuadrado($asiento->id)) {
-                    throw new \DomainException('El asiento del débito automático no cuadra.');
+                // Solo el desfase del desglose admite revisión. Un error de escritura revierte el pago.
+                $totales = AsientosHeader::totales($asiento->id);
+                if ((int) round($totales['debe'] * 100) !== (int) round($cuota->valor_pagado * 100)
+                    || (int) round($totales['haber'] * 100) !== $haberCentavos) {
+                    throw new \DomainException('Los importes guardados no coinciden con los movimientos calculados.');
+                }
+                if ($totales['debe'] != $totales['haber']) {
+                    return AsientosHeader::advertirDescuadre($asiento);
                 }
                 return ['code' => '200', 'msg' => 'Asiento de débito automático cuadrado.'];
             });
@@ -114,7 +120,7 @@ class AsientoDebitoAutomatico
             ->get(['p.id', 'p.tiempo_inicio', 'p.tiempo_fin', 'd.campo', 'd.campo_foraneo']);
     }
 
-    public static function distribuir($cuota, int $dias, $debe, $haber): array
+    private static function distribuir($cuota, int $dias, $debe, $haber): array
     {
         $total = (int) round($cuota->valor_pagado * 100);
         if ($total <= 0 || count($debe) !== 1 || $debe->first()->campo_foraneo !== 'valor_movimiento') {
@@ -139,9 +145,9 @@ class AsientoDebitoAutomatico
             $lineas[] = ['plan_cuentas_id' => $opciones->first()->id, 'debe_haber' => false, 'valor' => $centavos / 100];
             $suma += $centavos;
         }
-        if ($total !== $suma) {
-            throw new \DomainException('El desglose de la cuota no coincide con el importe del débito.');
+        if ($suma <= 0) {
+            throw new \DomainException('La cuota no tiene importes para registrar en el Haber.');
         }
-        return $lineas;
+        return [$lineas, $suma];
     }
 }

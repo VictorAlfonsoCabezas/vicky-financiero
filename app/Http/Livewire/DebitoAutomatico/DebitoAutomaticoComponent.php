@@ -50,7 +50,7 @@ class DebitoAutomaticoComponent extends Component
     public function debitoAutomatico($id, $customer_tipo_id, $mora)
     {
         try {
-            $pago = DB::transaction(function () use ($id, $customer_tipo_id, $mora) {
+            [$pago, $resultado] = DB::transaction(function () use ($id, $customer_tipo_id, $mora) {
                 $empresa = Auth::user()->company_id;
                 $cuota = CreditFolderDetail::where('company_id', $empresa)->where('status', 'PENDIENTE')
                     ->lockForUpdate()->find($id);
@@ -80,10 +80,13 @@ class DebitoAutomaticoComponent extends Component
                 if ($resultado['code'] !== '200') {
                     throw new \DomainException($resultado['msg']);
                 }
-                return $pago;
+                return [$pago, $resultado];
             });
-            $color = 'success';
-            $mensaje = 'Débito automático realizado correctamente.';
+            $revision = !empty($resultado['warning']);
+            $color = $revision ? 'warning' : 'success';
+            $mensaje = $revision
+                ? "Pago realizado. Revisa el asiento #{$resultado['asiento_id']} en /asientos. No repitas el débito."
+                : 'Débito automático realizado correctamente.';
         } catch (\DomainException $e) {
             $color = 'danger';
             $mensaje = $e->getMessage();
@@ -101,7 +104,7 @@ class DebitoAutomaticoComponent extends Component
             }
         }
         $data = [
-            'titulo' => '<i class="fa fa-exclamation-circle" aria-hidden="true"></i> Notificación',
+            'titulo' => 'Notificación',
             'color' => $color,
             'mensaje' => $mensaje
         ];
