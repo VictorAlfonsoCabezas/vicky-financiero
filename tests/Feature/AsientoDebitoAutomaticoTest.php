@@ -333,20 +333,19 @@ class AsientoDebitoAutomaticoTest extends TestCase
         return [[150, 179.24], [149.99, 179.23], [162.50, 191.74], [137.50, 166.74, 12.50]];
     }
 
-    /** @dataProvider importesCuota */
-    public function test_pago_completo_revierte_si_falla_la_configuracion_y_no_cobra_dos_veces($capital, $haber, $gasto = 0)
+    private function prepararPago($capital = 150, $gasto = 0)
     {
         DB::table('customer_movimientos')->delete();
         // IDs distintos para detectar si se intercambian el crédito y la cuota.
         DB::table('credit_folder_headers')->update(['id' => 42]);
         foreach ([
-            'company' => 'cartola_a, enviar_mails',
+            'company' => 'cartola_a, enviar_mails, porcentaje_mora, dias_gracia, interes_fijo_parametrizado',
             'customer' => 'code, nombres, apellidos',
             'customer_tipo_ahorros' => 'status integer',
             'type_transactions' => 'action, name, description',
             'customer_movimientos' => 'customer_code, afecta, customer_address, customer_telefono, type_transaction_action, saldo_general, observation, user_created_id',
             'credit_folder_headers' => 'status, total_pagando, updated_at',
-            'credit_folder_details' => 'valor_gasto, valor_cuota, valor_final, obervation_pago, date_pay, hour_pay, user_pay_id, updated_at',
+            'credit_folder_details' => 'date_vencimiento, created_at, saldo_anterior_cuota, faltante_anterior_cuota, faltante_prox_cuota, fondo_desgravamen, valor_gasto, valor_cuota, valor_final, obervation_pago, date_pay, hour_pay, user_pay_id, updated_at',
         ] as $tabla => $campos) {
             foreach (explode(', ', $campos) as $campo) {
                 DB::statement("ALTER TABLE $tabla ADD COLUMN $campo");
@@ -378,6 +377,104 @@ class AsientoDebitoAutomaticoTest extends TestCase
             $mock->shouldReceive('report')->andReturnUsing(function ($e) { throw $e; });
         });
         DB::table('credit_folder_details')->update(['capital_amortizado' => $capital, 'valor_gasto' => $gasto]);
+        DB::table('credit_folder_details')->update(['date_vencimiento'=>'2026-01-31']);
+    }
+
+    public function test_abono_con_mora_gastos_seguro_interes_y_capital_en_orden()
+    {
+        $this->prepararPago(130, 12);
+        DB::table('company')->update(['porcentaje_mora'=>10, 'dias_gracia'=>0,'interes_fijo_parametrizado'=>0]);
+        DB::table('credit_folder_details')->update(['date_vencimiento'=>date('Y-m-d', strtotime('-30 days')), 'fondo_desgravamen'=>8]);
+        DB::statement("INSERT INTO plan_cuentas VALUES (8,1,'5.4',null,null,null,1),(9,1,'5.5',null,null,null,1)");
+        DB::statement("INSERT INTO config_plan_detalle VALUES (11,1,2,8,0,'credit_folder_details_id','valor_gasto',1),
+            (12,1,2,9,0,'credit_folder_details_id','fondo_desgravamen',1)");
+        DB::table('credit_folder_details')->insert(['company_id'=>1,'code_folder_header'=>'C','numero_cuota'=>4,
+            'status'=>'PENDIENTE','capital_amortizado'=>80,'interes_periodo'=>20,'valor_cuota'=>100,'date_vencimiento'=>date('Y-m-d')]);
+        $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
+        $modulo->debitoAutomaticonotificacion(1,1,true);
+        $this->assertEquals(19716, $modulo->getDispatchQueue()[0]['data']['total']);
+        $modulo->debitoAutomatico(1,1,true,'35.00',19716);
+        $this->assertEquals([1=>35,5=>17.92,8=>12,9=>5.08], DB::table('asientos_detalle')->pluck('valor','plan_cuentas_id')->all());
+        $this->assertEquals(162.16, DB::table('credit_folder_details')->find(2)->faltante_anterior_cuota);
+        $modulo->debitoAutomatico(2,1,false,'262.16',26216);
+        $this->assertEquals([1=>262.16,9=>2.92,4=>49.24,2=>210], DB::table('asientos_detalle')->where('asientos_header_id',2)->pluck('valor','plan_cuentas_id')->all());
+        $this->assertTrue(AsientosHeader::estaCuadrado(1));
+        $this->assertTrue(AsientosHeader::estaCuadrado(2));
+        $this->assertEquals(2, DB::table('credit_folder_details')->count());
+    }
+
+    public function test_adelanto_saldo_insuficiente_y_fallo_de_configuracion_no_duplican_el_cobro()
+    {
+        $this->prepararPago();
+        DB::table('credit_folder_details')->update(['saldo_anterior_cuota'=>10]);
+        DB::table('customer_historials')->update(['valor_movimiento'=>100]);
+        $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
+        $modulo->debitoAutomatico(1,1,false,'100.01');
+        DB::table('plan_cuentas')->where('id',4)->update(['status'=>0]);
+        $modulo->debitoAutomatico(1,1,false,'100');
+        $this->assertEquals(0, CustomerMovimiento::count());
+        $this->assertEquals(1, DB::table('credit_folder_details')->count());
+        DB::table('plan_cuentas')->where('id',4)->update(['status'=>1]);
+        $modulo->debitoAutomatico(1,1,false,'100');
+        $this->assertEquals([1=>100,4=>19.24,2=>80.76], DB::table('asientos_detalle')->pluck('valor','plan_cuentas_id')->all());
+        $this->assertEquals(69.24, DB::table('credit_folder_details')->find(2)->faltante_anterior_cuota);
+    }
+
+    public function test_abono_ultima_letra_y_cobro_del_faltante_con_asientos_individuales()
+    {
+        $this->prepararPago();
+        $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
+        $modulo->debitoAutomatico(1,1,false,'100.00',17924);
+        $this->assertEquals(2, CustomerMovimiento::count(), json_encode($modulo->getDispatchQueue()));
+        $this->assertEquals([1=>100,2=>70.76,4=>29.24], DB::table('asientos_detalle')->pluck('valor','plan_cuentas_id')->all());
+        $siguiente = DB::table('credit_folder_details')->find(2);
+        $this->assertEquals(79.24, $siguiente->faltante_anterior_cuota);
+        $this->assertEquals('2026-02-28', $siguiente->date_vencimiento);
+        $this->assertEquals('PENDIENTE', $siguiente->status);
+        $modulo->debitoAutomatico(2,1,false,'79.24',7924);
+        $this->assertEquals(4, CustomerMovimiento::count(), json_encode($modulo->getDispatchQueue()));
+        $this->assertEquals([1=>79.24,2=>79.24], DB::table('asientos_detalle')->where('asientos_header_id',2)->pluck('valor','plan_cuentas_id')->all());
+        $this->assertEquals(179.24, DB::table('credit_folder_headers')->value('total_pagando'));
+        $this->assertEquals('200', AsientosHeader::recalcularAsientos(2)['code']);
+        $this->assertEquals(2, AsientosHeader::count());
+    }
+
+    public function test_abonos_consecutivos_con_redondeo_y_recalculo()
+    {
+        $this->prepararPago(149.99);
+        $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
+        foreach ([1=>'0.01', 2=>'29.23', 3=>'150.00'] as $id => $importe) {
+            $modulo->debitoAutomatico($id,1,false,$importe);
+            $this->assertEquals($id, AsientosHeader::count(), json_encode($modulo->getDispatchQueue()));
+            $this->assertEquals(['debe'=>$importe,'haber'=>$importe], AsientosHeader::totales($id));
+        }
+        $this->assertEquals('200', AsientosHeader::recalcularAsientos(6)['code']);
+        $this->assertEquals(150, DB::table('asientos_detalle')->where('plan_cuentas_id',2)->sum('valor'));
+        $this->assertEquals(29.24, DB::table('asientos_detalle')->where('plan_cuentas_id',4)->sum('valor'));
+        $this->assertEquals(3, DB::table('credit_folder_details')->count());
+        $this->assertEquals(179.24, DB::table('credit_folder_headers')->value('total_pagando'));
+    }
+
+    public function test_rechaza_importes_invalidos_y_revierte_si_se_omite_pca()
+    {
+        $this->prepararPago();
+        $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
+        foreach (['0','-1','1.001','180','abc'] as $valor) {
+            $modulo->debitoAutomatico(1,1,false,$valor);
+        }
+        $modulo->debitoAutomatico(1,1,false,'100',18000);
+        DB::table('company')->update(['contabilidad'=>0]);
+        $modulo->debitoAutomatico(1,1,false,'100');
+        $this->assertSame(0, CustomerMovimiento::count());
+        $this->assertSame(0, AsientosHeader::count());
+        $this->assertSame(1, DB::table('credit_folder_details')->count());
+        $this->assertSame('PENDIENTE', DB::table('credit_folder_details')->value('status'));
+        $this->assertSame(0, DB::table('cartola_details')->count());
+    }
+    /** @dataProvider importesCuota */
+    public function test_pago_completo_revierte_si_falla_la_configuracion_y_no_cobra_dos_veces($capital, $haber, $gasto = 0)
+    {
+        $this->prepararPago($capital, $gasto);
         $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
         DB::table('plan_cuentas')->where('id',2)->update(['status'=>0]);
         $modulo->debitoAutomatico(1,1,false);

@@ -1,0 +1,438 @@
+diff --git a/app/Http/Controllers/Creditos/CreditosController.php b/app/Http/Controllers/Creditos/CreditosController.php
+index 216e6cdc..ce6dc4c7 100644
+--- a/app/Http/Controllers/Creditos/CreditosController.php
++++ b/app/Http/Controllers/Creditos/CreditosController.php
+@@ -544,6 +544,16 @@ class CreditosController extends Controller
+             if ($saldo > 0) {
+                 $calculoMora = \App\Http\Controllers\Base\BaseController::calculoInteresMoraLetraValorCrom($value->id);
+                 $letra = CreditFolderDetail::find($value->id);
++                // El cron antiguo cobra solo la cuota base y puede sustituirla por una anterior.
++                // Dejar los arrastres para el flujo que distribuye el pago y genera PCA.
++                if (!$letra || $letra->status !== 'PENDIENTE' || CreditFolderDetail::where('company_id', $letra->company_id)
++                    ->where('code_folder_header', $letra->code_folder_header)->where('status', 'PENDIENTE')
++                    ->where('numero_cuota', '<=', $letra->numero_cuota)
++                    ->where(function ($query) {
++                        $query->where('faltante_anterior_cuota', '>', 0)->orWhere('saldo_anterior_cuota', '>', 0);
++                    })->exists()) {
++                    continue;
++                }
+                 $valor = $letra->valor_cuota + $calculoMora;
+                 if ($saldo >= $valor) {
+                     $resouestaDebito = \App\Http\Controllers\Base\BaseController::descargoAutomaticoCuentaCreditoCron($valor, $value->customer_tipo_ahorros_id);
+diff --git a/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php b/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php
+index fed58f71..46f21578 100644
+--- a/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php
++++ b/app/Http/Livewire/DebitoAutomatico/DebitoAutomaticoComponent.php
+@@ -36,21 +36,53 @@ class DebitoAutomaticoComponent extends Component
+ 
+     public function debitoAutomaticonotificacion($id, $customer_tipo_id, $mora)
+     {
+-        $letra = CreditFolderDetail::where('company_id', Auth::user()->company_id)->findOrFail($id);
+-        $data = [
+-            'id' => $id,
+-            'customer_tipo_id' => $customer_tipo_id,
+-            'mora' => $mora,
+-            'letra' => $letra,
+-            'cabecera' => CreditFolderHeader::where('company_id', Auth::user()->company_id)->where('code', $letra->code_folder_header)->first(),
+-        ];
+-        $this->dispatchBrowserEvent('notificarAccion', $data);
++        $empresa = Auth::user()->company_id;
++        $letra = CreditFolderDetail::where('company_id', $empresa)->where('status', 'PENDIENTE')->findOrFail($id);
++        $credito = CreditFolderHeader::where('company_id', $empresa)->where('code', $letra->code_folder_header)
++            ->where('status', 'ENTREGADO')->firstOrFail();
++        $cuenta = CustomerTipoAhorros::where('company_id', $empresa)->where('customer_id', $credito->customer_id)
++            ->where('status', true)->findOrFail($customer_tipo_id);
++        $interes = $mora ? round(BaseController::calculoInteresMoraLetraValorMensual($id), 2) : 0;
++        $this->dispatchBrowserEvent('notificarAccion', [
++            'id' => $id, 'customer_tipo_id' => $cuenta->id, 'mora' => $mora,
++            'socio' => $credito->customer_name, 'credito' => $credito->code, 'numero' => $letra->numero_cuota,
++            'cuota' => (int) round($letra->valor_cuota * 100), 'interes' => (int) round($interes * 100),
++            'total' => self::totalCentavos($letra, $interes),
++            'saldo' => (int) round(BaseController::saldoCuentaCliente($cuenta->id) * 100),
++        ]);
++    }
++
++    private static function totalCentavos($cuota, $interes)
++    {
++        return (int) round(($cuota->valor_cuota + $interes + $cuota->faltante_anterior_cuota
++            - $cuota->saldo_anterior_cuota) * 100);
++    }
++
++    private function trasladarFaltante($cuota, int $centavos)
++    {
++        $siguiente = CreditFolderDetail::where('company_id', $cuota->company_id)
++            ->where('code_folder_header', $cuota->code_folder_header)
++            ->where('numero_cuota', '>', $cuota->numero_cuota)
++            ->orderBy('numero_cuota')->lockForUpdate()->first();
++        if (!$siguiente) {
++            $siguiente = new CreditFolderDetail([
++                'company_id' => $cuota->company_id, 'code_folder_header' => $cuota->code_folder_header,
++                'numero_cuota' => $cuota->numero_cuota + 1, 'status' => 'PENDIENTE',
++                'date_vencimiento' => \Carbon\Carbon::parse($cuota->date_vencimiento)->addMonthNoOverflow()->toDateString(),
++                'valor_cuota' => 0, 'user_pay_id' => Auth::id(),
++            ]);
++        }
++        if ($siguiente->status !== 'PENDIENTE' || $siguiente->faltante_anterior_cuota > 0) {
++            throw new \DomainException('Revisa la siguiente letra. No se puede trasladar el faltante automáticamente.');
++        }
++        $cuota->faltante_prox_cuota = $siguiente->faltante_anterior_cuota = $centavos / 100;
++        $siguiente->saveOrFail();
+     }
+ 
+-    public function debitoAutomatico($id, $customer_tipo_id, $mora)
++    public function debitoAutomatico($id, $customer_tipo_id, $mora, $importe = null, $totalMostrado = null)
+     {
+         try {
+-            [$pago, $resultado] = DB::transaction(function () use ($id, $customer_tipo_id, $mora) {
++            [$pago, $resultado] = DB::transaction(function () use ($id, $customer_tipo_id, $mora, $importe, $totalMostrado) {
+                 $empresa = Auth::user()->company_id;
+                 $cuota = CreditFolderDetail::where('company_id', $empresa)->where('status', 'PENDIENTE')
+                     ->lockForUpdate()->find($id);
+@@ -70,16 +102,37 @@ class DebitoAutomaticoComponent extends Component
+                     throw new \DomainException('Paga primero la cuota anterior pendiente. No se debitó ningún valor.');
+                 }
+                 $interes = $mora ? round(BaseController::calculoInteresMoraLetraValorMensual($id), 2) : 0;
+-                $valor = round($cuota->valor_cuota + $interes, 2);
++                $total = self::totalCentavos($cuota, $interes);
++                if ($totalMostrado !== null && $totalMostrado !== $total) {
++                    throw new \DomainException('El total cambió. Vuelve a consultar la letra antes de pagar.');
++                }
++                if ($importe !== null && (!is_scalar($importe) || is_bool($importe)
++                    || !preg_match('/^\d{1,10}(\.\d{1,2})?$/D', (string) $importe))) {
++                    throw new \DomainException('Ingresa un importe con hasta dos decimales.');
++                }
++                $pagado = $importe === null ? $total : (int) round($importe * 100);
++                if ($pagado <= 0 || $pagado > $total) {
++                    throw new \DomainException('El importe debe ser positivo y no superar la deuda de la letra.');
++                }
++                $valor = $pagado / 100;
+                 if ($valor <= 0 || round(BaseController::saldoCuentaCliente($cuenta->id), 2) < $valor) {
+                     throw new \DomainException('Importe inválido o saldo insuficiente.');
+                 }
++                if ($pagado < $total) {
++                    $this->trasladarFaltante($cuota, $total - $pagado);
++                }
+                 BaseController::descargoAutomaticoCuentaCredito($valor, $cuenta->id, $cuota, $credito);
+                 $pago = BaseController::pagoAutomaticoLetraCredito($valor, $cuota, $interes, $credito);
+                 $resultado = \App\Models\AsientosHeader::recalcularAsientos($pago->id);
+                 if ($resultado['code'] !== '200') {
+                     throw new \DomainException($resultado['msg']);
+                 }
++                if (empty($resultado['PCA']) || !empty($resultado['skipped'])) {
++                    throw new \DomainException('No se generó PCA. No se realizó el débito. ' . $resultado['msg']);
++                }
++                if ($pagado < $total) {
++                    $resultado['msg'] .= sprintf(' Abono $%.2f. Pasan $%.2f a la siguiente letra.', $valor, ($total - $pagado) / 100);
++                }
+                 return [$pago, $resultado];
+             });
+             $revision = !empty($resultado['warning']);
+diff --git a/app/Services/AsientoDebitoAutomatico.php b/app/Services/AsientoDebitoAutomatico.php
+index 945421cf..fa47db23 100644
+--- a/app/Services/AsientoDebitoAutomatico.php
++++ b/app/Services/AsientoDebitoAutomatico.php
+@@ -190,6 +190,64 @@ class AsientoDebitoAutomatico
+             ->get(['p.id', 'p.codigo', 'p.tiempo_inicio', 'p.tiempo_fin', 'd.campo', 'd.campo_foraneo']);
+     }
+ 
++    // Reconstruir los rubros pendientes desde la última letra sin arrastre.
++    // Se trabaja en centavos sin alterar la tabla de amortización original.
++    private static function rubrosPagados(CreditFolderDetail $cuota): array
++    {
++        $campos = ['interes_mora', 'valor_gasto', 'fondo_desgravamen', 'interes_periodo', 'capital_amortizado'];
++        $cadena = [$cuota];
++        if ($cuota->faltante_anterior_cuota > 0) {
++            $anteriores = CreditFolderDetail::where('company_id', $cuota->company_id)
++                ->where('code_folder_header', $cuota->code_folder_header)
++                ->where('numero_cuota', '<', $cuota->numero_cuota)
++                ->orderByDesc('numero_cuota')->get();
++            foreach ($anteriores as $anterior) {
++                if ($anterior->status !== 'PAGADA' || $anterior->faltante_prox_cuota <= 0) {
++                    break;
++                }
++                $cadena[] = $anterior;
++                if (!$anterior->faltante_anterior_cuota) {
++                    break;
++                }
++            }
++        }
++        $restos = array_fill_keys($campos, 0);
++        foreach (array_reverse($cadena) as $letra) {
++            if (array_sum($restos) !== (int) round($letra->faltante_anterior_cuota * 100)) {
++                throw new \DomainException('El faltante anterior no coincide con el historial de la letra. Revisa el crédito.');
++            }
++            $rubros = [];
++            foreach ($campos as $campo) {
++                $rubros[$campo] = (int) round($letra->{$campo} * 100);
++                if ($rubros[$campo] < 0) {
++                    throw new \DomainException("Importe negativo en $campo.");
++                }
++            }
++            $diferencia = (int) round(($letra->valor_cuota + $letra->interes_mora) * 100) - array_sum($rubros);
++            if (abs($diferencia) > 1 || $rubros['capital_amortizado'] + $diferencia < 0) {
++                throw new \DomainException("Revisa el desglose de la letra #$letra->numero_cuota antes de aplicar el abono.");
++            }
++            $rubros['capital_amortizado'] += $diferencia;
++            // El saldo a favor ya se cobró en otra letra. No volver a registrarlo.
++            $adelanto = (int) round($letra->saldo_anterior_cuota * 100);
++            $disponible = (int) round($letra->valor_pagado * 100);
++            $pagados = [];
++            foreach ($campos as $campo) {
++                $deuda = $rubros[$campo] + $restos[$campo];
++                $aplicado = min($adelanto, $deuda);
++                $adelanto -= $aplicado;
++                $deuda -= $aplicado;
++                $pagados[$campo] = min($deuda, $disponible);
++                $disponible -= $pagados[$campo];
++                $restos[$campo] = $deuda - $pagados[$campo];
++            }
++            if ($adelanto || $disponible || array_sum($restos) !== (int) round($letra->faltante_prox_cuota * 100)) {
++                throw new \DomainException("Los importes de la letra #$letra->numero_cuota no concilian con el abono.");
++            }
++        }
++        return $pagados;
++    }
++
+     private static function distribuir($tipo, $cuota, int $dias, $debe, $haber): array
+     {
+         $total = (int) round($cuota->valor_pagado * 100);
+@@ -205,10 +263,12 @@ class AsientoDebitoAutomatico
+             $lineas[] = ['plan_cuentas_id' => $haber->first()->id, 'debe_haber' => false, 'valor' => $total / 100];
+             return [$lineas, $total, null];
+         }
++        $ajustado = $cuota->faltante_prox_cuota > 0 || $cuota->faltante_anterior_cuota > 0 || $cuota->saldo_anterior_cuota > 0;
++        $pagados = $ajustado ? self::rubrosPagados($cuota) : [];
+         $suma = 0;
+         $gastoPendiente = null;
+         foreach (['capital_amortizado', 'interes_periodo', 'interes_mora', 'fondo_desgravamen', 'valor_gasto'] as $campo) {
+-            $centavos = (int) round(($cuota->{$campo} ?? 0) * 100);
++            $centavos = $pagados[$campo] ?? (int) round(($cuota->{$campo} ?? 0) * 100);
+             if (!$centavos) {
+                 continue;
+             }
+diff --git a/resources/views/debito-automatico/index.blade.php b/resources/views/debito-automatico/index.blade.php
+index 23ad792b..da4422d2 100644
+--- a/resources/views/debito-automatico/index.blade.php
++++ b/resources/views/debito-automatico/index.blade.php
+@@ -43,22 +43,50 @@
+         }
+     });
+     window.addEventListener('notificarAccion', function (event) {
+-        var id = event.detail.id;
+-        var customer_tipo_id = event.detail.customer_tipo_id;
+-        var mora = event.detail.mora;
+-        var letra = event.detail.letra;
+-        var cabecera = event.detail.cabecera;
+-
++        const d = event.detail;
++        const dinero = centavos => '$' + (centavos / 100).toFixed(2);
++        const ajuste = d.total - d.cuota - d.interes;
++        const fila = (nombre, valor) => '<div class="d-flex justify-content-between mb-1"><span>' +
++            nombre + '</span><strong>' + dinero(valor) + '</strong></div>';
++        const limite = Math.min(d.saldo, d.total);
++        const contenido = document.createElement('div');
++        contenido.className = 'text-start fs-6';
++        contenido.innerHTML = '<p class="text-muted mb-3"></p>' +
++            fila('Saldo disponible', d.saldo) + fila('Cuota', d.cuota) +
++            (ajuste ? fila(ajuste > 0 ? 'Faltante anterior' : 'Saldo a favor', ajuste) : '') +
++            fila('Interés de mora', d.interes) + fila('Total por pagar', d.total) +
++            '<label for="valorDebito" class="form-label mt-3 fw-bold">Valor a debitar</label>' +
++            '<div class="input-group mb-3"><span class="input-group-text">$</span>' +
++            '<input id="valorDebito" class="form-control" inputmode="decimal" autocomplete="off"></div>' +
++            '<div class="bg-light rounded p-3" aria-live="polite"></div>';
++        contenido.querySelector('p').textContent = (d.socio || '') + ' · Crédito ' + d.credito + ' · Letra #' + d.numero;
++        const campo = contenido.querySelector('input');
++        const resumen = contenido.lastElementChild;
++        const centavos = () => {
++            const valor = campo.value.trim().replace(',', '.');
++            return /^\d{1,10}(\.\d{1,2})?$/.test(valor) ? Math.round(Number(valor) * 100) : 0;
++        };
++        campo.value = (Math.max(0, d.total) / 100).toFixed(2);
++        function actualizar() {
++            const pago = centavos();
++            const valido = pago > 0 && pago <= limite;
++            campo.classList.toggle('is-invalid', !valido);
++            resumen.innerHTML = valido ? fila('Saldo después del débito', d.saldo - pago) +
++                fila('Faltante a la siguiente letra', d.total - pago) +
++                (pago < d.total ? '<small>Esta letra quedará pagada. Si es la última, se creará otra por el faltante.</small>' : '')
++                : (limite <= 0 ? 'No hay saldo o deuda disponible.' : 'Ingresa un valor entre $0.01 y ' + dinero(limite) + '.');
++            return valido;
++        }
++        campo.addEventListener('input', actualizar);
++        actualizar();
+         Swal.fire({
+-            title: mora ? 'Confirmar pago con interés' : 'Confirmar pago sin interés',
+-            text: '¿Deseas pagar la cuota #' + letra.numero_cuota + ' de ' + cabecera.customer_name + '?',
+-            icon: 'question',
+-            showCancelButton: true,
+-            confirmButtonText: 'Aceptar',
+-            cancelButtonText: 'Cancelar'
+-        }).then((result) => {
++            title: d.mora ? 'Pago con interés de mora' : 'Pago sin interés de mora',
++            html: contenido, focusConfirm: false, showCancelButton: true,
++            confirmButtonText: 'Confirmar débito', cancelButtonText: 'Cancelar',
++            preConfirm: () => actualizar() ? (centavos() / 100).toFixed(2) : false
++        }).then(result => {
+             if (result.value) {
+-                Livewire.emit('debitoAutomatico', id, customer_tipo_id, mora);
++                Livewire.emit('debitoAutomatico', d.id, d.customer_tipo_id, d.mora, result.value, d.total);
+             }
+         });
+     });
+diff --git a/resources/views/livewire/debito-automatico/debito-automatico-component.blade.php b/resources/views/livewire/debito-automatico/debito-automatico-component.blade.php
+index d9158345..979291f3 100644
+--- a/resources/views/livewire/debito-automatico/debito-automatico-component.blade.php
++++ b/resources/views/livewire/debito-automatico/debito-automatico-component.blade.php
+@@ -33,7 +33,7 @@
+                     <th scope="col">Socio</th>
+                     <th scope="col">Crédito</th>
+                     <th scope="col">Vencimiento</th>
+-                    <th scope="col" class="text-end">Valor de cuota</th>
++                    <th scope="col" class="text-end">A pagar sin mora</th>
+                     <th scope="col">Cuenta de débito</th>
+                     <th scope="col" class="text-end text-nowrap">Saldo disponible</th>
+                     <th scope="col" class="text-end">Acciones</th>
+@@ -60,8 +60,8 @@
+                                 <small class="text-muted">Por vencer</small>
+                             @endif
+                         </td>
+-                        <td class="importe" data-label="Valor de cuota">
+-                            <strong>${{ number_format($det->valor_cuota, 2) }}</strong>
++                        <td class="importe" data-label="A pagar sin mora">
++                            <strong>${{ number_format($det->valor_cuota + $det->faltante_anterior_cuota - $det->saldo_anterior_cuota, 2) }}</strong>
+                         </td>
+                         <td data-label="Cuenta de débito">
+                             {{ $det->tipo_ahorro_name ?: 'Sin cuenta asociada' }}
+diff --git a/tests/Feature/AsientoDebitoAutomaticoTest.php b/tests/Feature/AsientoDebitoAutomaticoTest.php
+index e50516e8..73d958d4 100644
+--- a/tests/Feature/AsientoDebitoAutomaticoTest.php
++++ b/tests/Feature/AsientoDebitoAutomaticoTest.php
+@@ -333,20 +333,19 @@ class AsientoDebitoAutomaticoTest extends TestCase
+         return [[150, 179.24], [149.99, 179.23], [162.50, 191.74], [137.50, 166.74, 12.50]];
+     }
+ 
+-    /** @dataProvider importesCuota */
+-    public function test_pago_completo_revierte_si_falla_la_configuracion_y_no_cobra_dos_veces($capital, $haber, $gasto = 0)
++    private function prepararPago($capital = 150, $gasto = 0)
+     {
+         DB::table('customer_movimientos')->delete();
+         // IDs distintos para detectar si se intercambian el crédito y la cuota.
+         DB::table('credit_folder_headers')->update(['id' => 42]);
+         foreach ([
+-            'company' => 'cartola_a, enviar_mails',
++            'company' => 'cartola_a, enviar_mails, porcentaje_mora, dias_gracia, interes_fijo_parametrizado',
+             'customer' => 'code, nombres, apellidos',
+             'customer_tipo_ahorros' => 'status integer',
+             'type_transactions' => 'action, name, description',
+             'customer_movimientos' => 'customer_code, afecta, customer_address, customer_telefono, type_transaction_action, saldo_general, observation, user_created_id',
+             'credit_folder_headers' => 'status, total_pagando, updated_at',
+-            'credit_folder_details' => 'valor_gasto, valor_cuota, valor_final, obervation_pago, date_pay, hour_pay, user_pay_id, updated_at',
++            'credit_folder_details' => 'date_vencimiento, created_at, saldo_anterior_cuota, faltante_anterior_cuota, faltante_prox_cuota, fondo_desgravamen, valor_gasto, valor_cuota, valor_final, obervation_pago, date_pay, hour_pay, user_pay_id, updated_at',
+         ] as $tabla => $campos) {
+             foreach (explode(', ', $campos) as $campo) {
+                 DB::statement("ALTER TABLE $tabla ADD COLUMN $campo");
+@@ -378,6 +377,104 @@ class AsientoDebitoAutomaticoTest extends TestCase
+             $mock->shouldReceive('report')->andReturnUsing(function ($e) { throw $e; });
+         });
+         DB::table('credit_folder_details')->update(['capital_amortizado' => $capital, 'valor_gasto' => $gasto]);
++        DB::table('credit_folder_details')->update(['date_vencimiento'=>'2026-01-31']);
++    }
++
++    public function test_abono_con_mora_gastos_seguro_interes_y_capital_en_orden()
++    {
++        $this->prepararPago(130, 12);
++        DB::table('company')->update(['porcentaje_mora'=>10, 'dias_gracia'=>0,'interes_fijo_parametrizado'=>0]);
++        DB::table('credit_folder_details')->update(['date_vencimiento'=>date('Y-m-d', strtotime('-30 days')), 'fondo_desgravamen'=>8]);
++        DB::statement("INSERT INTO plan_cuentas VALUES (8,1,'5.4',null,null,null,1),(9,1,'5.5',null,null,null,1)");
++        DB::statement("INSERT INTO config_plan_detalle VALUES (11,1,2,8,0,'credit_folder_details_id','valor_gasto',1),
++            (12,1,2,9,0,'credit_folder_details_id','fondo_desgravamen',1)");
++        DB::table('credit_folder_details')->insert(['company_id'=>1,'code_folder_header'=>'C','numero_cuota'=>4,
++            'status'=>'PENDIENTE','capital_amortizado'=>80,'interes_periodo'=>20,'valor_cuota'=>100,'date_vencimiento'=>date('Y-m-d')]);
++        $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
++        $modulo->debitoAutomaticonotificacion(1,1,true);
++        $this->assertEquals(19716, $modulo->getDispatchQueue()[0]['data']['total']);
++        $modulo->debitoAutomatico(1,1,true,'35.00',19716);
++        $this->assertEquals([1=>35,5=>17.92,8=>12,9=>5.08], DB::table('asientos_detalle')->pluck('valor','plan_cuentas_id')->all());
++        $this->assertEquals(162.16, DB::table('credit_folder_details')->find(2)->faltante_anterior_cuota);
++        $modulo->debitoAutomatico(2,1,false,'262.16',26216);
++        $this->assertEquals([1=>262.16,9=>2.92,4=>49.24,2=>210], DB::table('asientos_detalle')->where('asientos_header_id',2)->pluck('valor','plan_cuentas_id')->all());
++        $this->assertTrue(AsientosHeader::estaCuadrado(1));
++        $this->assertTrue(AsientosHeader::estaCuadrado(2));
++        $this->assertEquals(2, DB::table('credit_folder_details')->count());
++    }
++
++    public function test_adelanto_saldo_insuficiente_y_fallo_de_configuracion_no_duplican_el_cobro()
++    {
++        $this->prepararPago();
++        DB::table('credit_folder_details')->update(['saldo_anterior_cuota'=>10]);
++        DB::table('customer_historials')->update(['valor_movimiento'=>100]);
++        $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
++        $modulo->debitoAutomatico(1,1,false,'100.01');
++        DB::table('plan_cuentas')->where('id',4)->update(['status'=>0]);
++        $modulo->debitoAutomatico(1,1,false,'100');
++        $this->assertEquals(0, CustomerMovimiento::count());
++        $this->assertEquals(1, DB::table('credit_folder_details')->count());
++        DB::table('plan_cuentas')->where('id',4)->update(['status'=>1]);
++        $modulo->debitoAutomatico(1,1,false,'100');
++        $this->assertEquals([1=>100,4=>19.24,2=>80.76], DB::table('asientos_detalle')->pluck('valor','plan_cuentas_id')->all());
++        $this->assertEquals(69.24, DB::table('credit_folder_details')->find(2)->faltante_anterior_cuota);
++    }
++
++    public function test_abono_ultima_letra_y_cobro_del_faltante_con_asientos_individuales()
++    {
++        $this->prepararPago();
++        $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
++        $modulo->debitoAutomatico(1,1,false,'100.00',17924);
++        $this->assertEquals(2, CustomerMovimiento::count(), json_encode($modulo->getDispatchQueue()));
++        $this->assertEquals([1=>100,2=>70.76,4=>29.24], DB::table('asientos_detalle')->pluck('valor','plan_cuentas_id')->all());
++        $siguiente = DB::table('credit_folder_details')->find(2);
++        $this->assertEquals(79.24, $siguiente->faltante_anterior_cuota);
++        $this->assertEquals('2026-02-28', $siguiente->date_vencimiento);
++        $this->assertEquals('PENDIENTE', $siguiente->status);
++        $modulo->debitoAutomatico(2,1,false,'79.24',7924);
++        $this->assertEquals(4, CustomerMovimiento::count(), json_encode($modulo->getDispatchQueue()));
++        $this->assertEquals([1=>79.24,2=>79.24], DB::table('asientos_detalle')->where('asientos_header_id',2)->pluck('valor','plan_cuentas_id')->all());
++        $this->assertEquals(179.24, DB::table('credit_folder_headers')->value('total_pagando'));
++        $this->assertEquals('200', AsientosHeader::recalcularAsientos(2)['code']);
++        $this->assertEquals(2, AsientosHeader::count());
++    }
++
++    public function test_abonos_consecutivos_con_redondeo_y_recalculo()
++    {
++        $this->prepararPago(149.99);
++        $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
++        foreach ([1=>'0.01', 2=>'29.23', 3=>'150.00'] as $id => $importe) {
++            $modulo->debitoAutomatico($id,1,false,$importe);
++            $this->assertEquals($id, AsientosHeader::count(), json_encode($modulo->getDispatchQueue()));
++            $this->assertEquals(['debe'=>$importe,'haber'=>$importe], AsientosHeader::totales($id));
++        }
++        $this->assertEquals('200', AsientosHeader::recalcularAsientos(6)['code']);
++        $this->assertEquals(150, DB::table('asientos_detalle')->where('plan_cuentas_id',2)->sum('valor'));
++        $this->assertEquals(29.24, DB::table('asientos_detalle')->where('plan_cuentas_id',4)->sum('valor'));
++        $this->assertEquals(3, DB::table('credit_folder_details')->count());
++        $this->assertEquals(179.24, DB::table('credit_folder_headers')->value('total_pagando'));
++    }
++
++    public function test_rechaza_importes_invalidos_y_revierte_si_se_omite_pca()
++    {
++        $this->prepararPago();
++        $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
++        foreach (['0','-1','1.001','180','abc'] as $valor) {
++            $modulo->debitoAutomatico(1,1,false,$valor);
++        }
++        $modulo->debitoAutomatico(1,1,false,'100',18000);
++        DB::table('company')->update(['contabilidad'=>0]);
++        $modulo->debitoAutomatico(1,1,false,'100');
++        $this->assertSame(0, CustomerMovimiento::count());
++        $this->assertSame(0, AsientosHeader::count());
++        $this->assertSame(1, DB::table('credit_folder_details')->count());
++        $this->assertSame('PENDIENTE', DB::table('credit_folder_details')->value('status'));
++        $this->assertSame(0, DB::table('cartola_details')->count());
++    }
++    /** @dataProvider importesCuota */
++    public function test_pago_completo_revierte_si_falla_la_configuracion_y_no_cobra_dos_veces($capital, $haber, $gasto = 0)
++    {
++        $this->prepararPago($capital, $gasto);
+         $modulo = new \App\Http\Livewire\DebitoAutomatico\DebitoAutomaticoComponent();
+         DB::table('plan_cuentas')->where('id',2)->update(['status'=>0]);
+         $modulo->debitoAutomatico(1,1,false);

@@ -544,6 +544,16 @@ class CreditosController extends Controller
             if ($saldo > 0) {
                 $calculoMora = \App\Http\Controllers\Base\BaseController::calculoInteresMoraLetraValorCrom($value->id);
                 $letra = CreditFolderDetail::find($value->id);
+                // El cron antiguo cobra solo la cuota base y puede sustituirla por una anterior.
+                // Dejar los arrastres para el flujo que distribuye el pago y genera PCA.
+                if (!$letra || $letra->status !== 'PENDIENTE' || CreditFolderDetail::where('company_id', $letra->company_id)
+                    ->where('code_folder_header', $letra->code_folder_header)->where('status', 'PENDIENTE')
+                    ->where('numero_cuota', '<=', $letra->numero_cuota)
+                    ->where(function ($query) {
+                        $query->where('faltante_anterior_cuota', '>', 0)->orWhere('saldo_anterior_cuota', '>', 0);
+                    })->exists()) {
+                    continue;
+                }
                 $valor = $letra->valor_cuota + $calculoMora;
                 if ($saldo >= $valor) {
                     $resouestaDebito = \App\Http\Controllers\Base\BaseController::descargoAutomaticoCuentaCreditoCron($valor, $value->customer_tipo_ahorros_id);

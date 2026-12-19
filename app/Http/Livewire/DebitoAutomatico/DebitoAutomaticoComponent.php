@@ -36,21 +36,53 @@ class DebitoAutomaticoComponent extends Component
 
     public function debitoAutomaticonotificacion($id, $customer_tipo_id, $mora)
     {
-        $letra = CreditFolderDetail::where('company_id', Auth::user()->company_id)->findOrFail($id);
-        $data = [
-            'id' => $id,
-            'customer_tipo_id' => $customer_tipo_id,
-            'mora' => $mora,
-            'letra' => $letra,
-            'cabecera' => CreditFolderHeader::where('company_id', Auth::user()->company_id)->where('code', $letra->code_folder_header)->first(),
-        ];
-        $this->dispatchBrowserEvent('notificarAccion', $data);
+        $empresa = Auth::user()->company_id;
+        $letra = CreditFolderDetail::where('company_id', $empresa)->where('status', 'PENDIENTE')->findOrFail($id);
+        $credito = CreditFolderHeader::where('company_id', $empresa)->where('code', $letra->code_folder_header)
+            ->where('status', 'ENTREGADO')->firstOrFail();
+        $cuenta = CustomerTipoAhorros::where('company_id', $empresa)->where('customer_id', $credito->customer_id)
+            ->where('status', true)->findOrFail($customer_tipo_id);
+        $interes = $mora ? round(BaseController::calculoInteresMoraLetraValorMensual($id), 2) : 0;
+        $this->dispatchBrowserEvent('notificarAccion', [
+            'id' => $id, 'customer_tipo_id' => $cuenta->id, 'mora' => $mora,
+            'socio' => $credito->customer_name, 'credito' => $credito->code, 'numero' => $letra->numero_cuota,
+            'cuota' => (int) round($letra->valor_cuota * 100), 'interes' => (int) round($interes * 100),
+            'total' => self::totalCentavos($letra, $interes),
+            'saldo' => (int) round(BaseController::saldoCuentaCliente($cuenta->id) * 100),
+        ]);
     }
 
-    public function debitoAutomatico($id, $customer_tipo_id, $mora)
+    private static function totalCentavos($cuota, $interes)
+    {
+        return (int) round(($cuota->valor_cuota + $interes + $cuota->faltante_anterior_cuota
+            - $cuota->saldo_anterior_cuota) * 100);
+    }
+
+    private function trasladarFaltante($cuota, int $centavos)
+    {
+        $siguiente = CreditFolderDetail::where('company_id', $cuota->company_id)
+            ->where('code_folder_header', $cuota->code_folder_header)
+            ->where('numero_cuota', '>', $cuota->numero_cuota)
+            ->orderBy('numero_cuota')->lockForUpdate()->first();
+        if (!$siguiente) {
+            $siguiente = new CreditFolderDetail([
+                'company_id' => $cuota->company_id, 'code_folder_header' => $cuota->code_folder_header,
+                'numero_cuota' => $cuota->numero_cuota + 1, 'status' => 'PENDIENTE',
+                'date_vencimiento' => \Carbon\Carbon::parse($cuota->date_vencimiento)->addMonthNoOverflow()->toDateString(),
+                'valor_cuota' => 0, 'user_pay_id' => Auth::id(),
+            ]);
+        }
+        if ($siguiente->status !== 'PENDIENTE' || $siguiente->faltante_anterior_cuota > 0) {
+            throw new \DomainException('Revisa la siguiente letra. No se puede trasladar el faltante automáticamente.');
+        }
+        $cuota->faltante_prox_cuota = $siguiente->faltante_anterior_cuota = $centavos / 100;
+        $siguiente->saveOrFail();
+    }
+
+    public function debitoAutomatico($id, $customer_tipo_id, $mora, $importe = null, $totalMostrado = null)
     {
         try {
-            [$pago, $resultado] = DB::transaction(function () use ($id, $customer_tipo_id, $mora) {
+            [$pago, $resultado] = DB::transaction(function () use ($id, $customer_tipo_id, $mora, $importe, $totalMostrado) {
                 $empresa = Auth::user()->company_id;
                 $cuota = CreditFolderDetail::where('company_id', $empresa)->where('status', 'PENDIENTE')
                     ->lockForUpdate()->find($id);
@@ -70,15 +102,36 @@ class DebitoAutomaticoComponent extends Component
                     throw new \DomainException('Paga primero la cuota anterior pendiente. No se debitó ningún valor.');
                 }
                 $interes = $mora ? round(BaseController::calculoInteresMoraLetraValorMensual($id), 2) : 0;
-                $valor = round($cuota->valor_cuota + $interes, 2);
+                $total = self::totalCentavos($cuota, $interes);
+                if ($totalMostrado !== null && $totalMostrado !== $total) {
+                    throw new \DomainException('El total cambió. Vuelve a consultar la letra antes de pagar.');
+                }
+                if ($importe !== null && (!is_scalar($importe) || is_bool($importe)
+                    || !preg_match('/^\d{1,10}(\.\d{1,2})?$/D', (string) $importe))) {
+                    throw new \DomainException('Ingresa un importe con hasta dos decimales.');
+                }
+                $pagado = $importe === null ? $total : (int) round($importe * 100);
+                if ($pagado <= 0 || $pagado > $total) {
+                    throw new \DomainException('El importe debe ser positivo y no superar la deuda de la letra.');
+                }
+                $valor = $pagado / 100;
                 if ($valor <= 0 || round(BaseController::saldoCuentaCliente($cuenta->id), 2) < $valor) {
                     throw new \DomainException('Importe inválido o saldo insuficiente.');
+                }
+                if ($pagado < $total) {
+                    $this->trasladarFaltante($cuota, $total - $pagado);
                 }
                 BaseController::descargoAutomaticoCuentaCredito($valor, $cuenta->id, $cuota, $credito);
                 $pago = BaseController::pagoAutomaticoLetraCredito($valor, $cuota, $interes, $credito);
                 $resultado = \App\Models\AsientosHeader::recalcularAsientos($pago->id);
                 if ($resultado['code'] !== '200') {
                     throw new \DomainException($resultado['msg']);
+                }
+                if (empty($resultado['PCA']) || !empty($resultado['skipped'])) {
+                    throw new \DomainException('No se generó PCA. No se realizó el débito. ' . $resultado['msg']);
+                }
+                if ($pagado < $total) {
+                    $resultado['msg'] .= sprintf(' Abono $%.2f. Pasan $%.2f a la siguiente letra.', $valor, ($total - $pagado) / 100);
                 }
                 return [$pago, $resultado];
             });

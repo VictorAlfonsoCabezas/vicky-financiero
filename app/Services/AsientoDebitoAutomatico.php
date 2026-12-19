@@ -190,6 +190,64 @@ class AsientoDebitoAutomatico
             ->get(['p.id', 'p.codigo', 'p.tiempo_inicio', 'p.tiempo_fin', 'd.campo', 'd.campo_foraneo']);
     }
 
+    // Reconstruir los rubros pendientes desde la última letra sin arrastre.
+    // Se trabaja en centavos sin alterar la tabla de amortización original.
+    private static function rubrosPagados(CreditFolderDetail $cuota): array
+    {
+        $campos = ['interes_mora', 'valor_gasto', 'fondo_desgravamen', 'interes_periodo', 'capital_amortizado'];
+        $cadena = [$cuota];
+        if ($cuota->faltante_anterior_cuota > 0) {
+            $anteriores = CreditFolderDetail::where('company_id', $cuota->company_id)
+                ->where('code_folder_header', $cuota->code_folder_header)
+                ->where('numero_cuota', '<', $cuota->numero_cuota)
+                ->orderByDesc('numero_cuota')->get();
+            foreach ($anteriores as $anterior) {
+                if ($anterior->status !== 'PAGADA' || $anterior->faltante_prox_cuota <= 0) {
+                    break;
+                }
+                $cadena[] = $anterior;
+                if (!$anterior->faltante_anterior_cuota) {
+                    break;
+                }
+            }
+        }
+        $restos = array_fill_keys($campos, 0);
+        foreach (array_reverse($cadena) as $letra) {
+            if (array_sum($restos) !== (int) round($letra->faltante_anterior_cuota * 100)) {
+                throw new \DomainException('El faltante anterior no coincide con el historial de la letra. Revisa el crédito.');
+            }
+            $rubros = [];
+            foreach ($campos as $campo) {
+                $rubros[$campo] = (int) round($letra->{$campo} * 100);
+                if ($rubros[$campo] < 0) {
+                    throw new \DomainException("Importe negativo en $campo.");
+                }
+            }
+            $diferencia = (int) round(($letra->valor_cuota + $letra->interes_mora) * 100) - array_sum($rubros);
+            if (abs($diferencia) > 1 || $rubros['capital_amortizado'] + $diferencia < 0) {
+                throw new \DomainException("Revisa el desglose de la letra #$letra->numero_cuota antes de aplicar el abono.");
+            }
+            $rubros['capital_amortizado'] += $diferencia;
+            // El saldo a favor ya se cobró en otra letra. No volver a registrarlo.
+            $adelanto = (int) round($letra->saldo_anterior_cuota * 100);
+            $disponible = (int) round($letra->valor_pagado * 100);
+            $pagados = [];
+            foreach ($campos as $campo) {
+                $deuda = $rubros[$campo] + $restos[$campo];
+                $aplicado = min($adelanto, $deuda);
+                $adelanto -= $aplicado;
+                $deuda -= $aplicado;
+                $pagados[$campo] = min($deuda, $disponible);
+                $disponible -= $pagados[$campo];
+                $restos[$campo] = $deuda - $pagados[$campo];
+            }
+            if ($adelanto || $disponible || array_sum($restos) !== (int) round($letra->faltante_prox_cuota * 100)) {
+                throw new \DomainException("Los importes de la letra #$letra->numero_cuota no concilian con el abono.");
+            }
+        }
+        return $pagados;
+    }
+
     private static function distribuir($tipo, $cuota, int $dias, $debe, $haber): array
     {
         $total = (int) round($cuota->valor_pagado * 100);
@@ -205,10 +263,12 @@ class AsientoDebitoAutomatico
             $lineas[] = ['plan_cuentas_id' => $haber->first()->id, 'debe_haber' => false, 'valor' => $total / 100];
             return [$lineas, $total, null];
         }
+        $ajustado = $cuota->faltante_prox_cuota > 0 || $cuota->faltante_anterior_cuota > 0 || $cuota->saldo_anterior_cuota > 0;
+        $pagados = $ajustado ? self::rubrosPagados($cuota) : [];
         $suma = 0;
         $gastoPendiente = null;
         foreach (['capital_amortizado', 'interes_periodo', 'interes_mora', 'fondo_desgravamen', 'valor_gasto'] as $campo) {
-            $centavos = (int) round(($cuota->{$campo} ?? 0) * 100);
+            $centavos = $pagados[$campo] ?? (int) round(($cuota->{$campo} ?? 0) * 100);
             if (!$centavos) {
                 continue;
             }

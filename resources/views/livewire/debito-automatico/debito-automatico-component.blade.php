@@ -33,7 +33,7 @@
                     <th scope="col">Socio</th>
                     <th scope="col">Crédito</th>
                     <th scope="col">Vencimiento</th>
-                    <th scope="col" class="text-end">Valor de cuota</th>
+                    <th scope="col" class="text-end">A pagar sin mora</th>
                     <th scope="col">Cuenta de débito</th>
                     <th scope="col" class="text-end text-nowrap">Saldo disponible</th>
                     <th scope="col" class="text-end">Acciones</th>
@@ -60,8 +60,8 @@
                                 <small class="text-muted">Por vencer</small>
                             @endif
                         </td>
-                        <td class="importe" data-label="Valor de cuota">
-                            <strong>${{ number_format($det->valor_cuota, 2) }}</strong>
+                        <td class="importe" data-label="A pagar sin mora">
+                            <strong>${{ number_format($det->valor_cuota + $det->faltante_anterior_cuota - $det->saldo_anterior_cuota, 2) }}</strong>
                         </td>
                         <td data-label="Cuenta de débito">
                             {{ $det->tipo_ahorro_name ?: 'Sin cuenta asociada' }}
