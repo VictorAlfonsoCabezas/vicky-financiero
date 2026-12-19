@@ -132,192 +132,152 @@
     @endforelse
     <div class="mb-3">{{ $asientosHeader->links() }}</div>
 
-    {{-- MODAL CREAR ASIENTO MANUAL --}}
-    <div wire:ignore.self class="modal fade" id="modalGeneral" style="display: none;" aria-hidden="true"
-        data-bs-backdrop="static" role="dialog">
-        <div class="modal-dialog modal-xl">
-            <div class="modal-content">
+    <div wire:ignore.self class="modal fade" id="modalGeneral" tabindex="-1" aria-labelledby="tituloAsiento"
+         aria-hidden="true" data-bs-backdrop="static">
+        <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable modal-fullscreen-md-down">
+            <form class="modal-content editor-asiento" wire:submit.prevent="store">
                 <div class="modal-header">
-                    <h4 class="modal-title">{{ $id_seleccionado ? 'Editar asiento #'.$id_seleccionado : 'Nuevo asiento manual' }}</h4>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                    <span class="icono-libro"><i class="fas fa-book" aria-hidden="true"></i></span>
+                    <div class="me-auto">
+                        <small>CONTABILIDAD</small>
+                        <h4 id="tituloAsiento" class="modal-title">{{ $id_seleccionado ? 'Editar asiento #'.$id_seleccionado : 'Nuevo asiento manual' }}</h4>
+                    </div>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
-                <form wire:submit.prevent="store">
-                    <div class="modal-body">
-                        @if ($errors->any())
-                        <div class="alert alert-warning">
-                            <h5>Verifica estas observaciones.</h5>
+                <div class="modal-body">
+                    @if ($errors->any())
+                        <ul class="alert alert-warning ps-4" role="alert">
                             @foreach ($errors->all() as $error)
-                            <li>{{ $error }}</li>
+                                <li>{{ $error }}</li>
                             @endforeach
-                        </div>
-                        @endif
-                        <div class="row g-3 mb-3">
-                            <div class="col-md-6">
-                                <label>Fecha contable</label>
-                                <input type="datetime-local" class="form-control" placeholder="Fecha Contable"
-                                    wire:model="fecha">
+                        </ul>
+                    @endif
+                    <section class="bloque-asiento">
+                        <h5><i class="far fa-file-alt me-2" aria-hidden="true"></i>Datos del asiento</h5>
+                        <div class="row g-3">
+                            <div class="col-md-4">
+                                <label class="form-label" for="fechaAsiento">Fecha contable</label>
+                                <input id="fechaAsiento" type="datetime-local" class="form-control" wire:model="fecha">
                             </div>
-                            <div class="col-md-6" style="margin-bottom: 10px;">
-                                <label for="conceptoAsiento">Concepto</label> <a href="/conceptos" target="_blank"
-                                    style="font-size: 12px;"> Ver</a>
+                            <div class="col-md-8">
+                                <a href="{{ url('conceptos') }}" class="float-end" target="_blank" rel="noopener">Ver conceptos <i class="fas fa-external-link-alt ms-1"></i></a>
+                                <label class="form-label" for="conceptoAsiento">Concepto</label>
                                 <select id="conceptoAsiento" class="form-select" wire:model="concepto_id">
-                                    <option> - Seleccione uno - </option>
+                                    <option value="">Selecciona un concepto</option>
                                     @foreach ($tipoConceptos as $tipoConcepto)
-                                    <optgroup label="{{ $tipoConcepto->nombre }}">
-                                        @foreach ($conceptos->where('tipo_concepto_id', $tipoConcepto->id) as $concepto)
-                                        <option value="{{ $concepto->id }}">{{ $concepto->nombre }}</option>
-                                        @endforeach
-                                    </optgroup>
+                                        <optgroup label="{{ $tipoConcepto->nombre }}">
+                                            @foreach ($conceptos->where('tipo_concepto_id', $tipoConcepto->id) as $concepto)
+                                                <option value="{{ $concepto->id }}">{{ $concepto->nombre }}</option>
+                                            @endforeach
+                                        </optgroup>
                                     @endforeach
                                 </select>
                             </div>
                             <div class="col-12">
-                                <div class="form-group">
-                                    <label>Motivo</label>
-                                    <textarea class="form-control" rows="2"
-                                        placeholder="Ingrese un motivo para el asiento"
-                                        wire:model="descripcion"></textarea>
-                                </div>
+                                <label class="form-label" for="motivoAsiento">Motivo</label>
+                                <textarea id="motivoAsiento" class="form-control" rows="2" placeholder="Describe la operación contable" wire:model="descripcion"></textarea>
                             </div>
                         </div>
-                        <div class="card border">
-                            <div class="card-header">
-                                <h3 class="h5 mb-0">Cuentas del asiento</h3>
+                    </section>
+                    <section class="bloque-asiento mt-3">
+                        <h5><i class="fas fa-list-ul me-2" aria-hidden="true"></i>Cuentas contables
+                            <span class="badge rounded-pill bg-secondary ms-1">{{ count($this->asientos) }}</span>
+                        </h5>
+                        <div class="input-group">
+                            <span class="input-group-text"><i class="fas fa-search" aria-hidden="true"></i></span>
+                            <input type="search" class="form-control" wire:model.debounce.250ms="search"
+                                   onkeydown="if(event.key==='Enter') event.preventDefault()"
+                                   aria-label="Buscar cuenta por código o nombre" placeholder="Buscar cuenta por código o nombre">
+                        </div>
+                        @if ($search !== '')
+                            <div class="list-group resultados-cuentas">
+                                @forelse ($planCuentasBuscador as $plan)
+                                    <button type="button" class="list-group-item list-group-item-action d-flex align-items-center gap-2"
+                                            wire:key="resultado-{{ $plan->id }}" wire:click="agregarCuenta({{ $plan->id }})">
+                                        <strong>{{ $plan->codigo }}</strong> {{ $plan->nombre }}
+                                        <i class="fas fa-plus ms-auto text-primary" aria-hidden="true"></i>
+                                    </button>
+                                @empty
+                                    <div class="list-group-item text-muted">No se encontraron cuentas.</div>
+                                @endforelse
                             </div>
-                            <div class="card-body">
-                                <div class="row">
-
-                                    <div class="col-12">
-                                        <div class="form-group position-relative">
-                                            <div class="input-group mb-2">
-                                                <span class="input-group-text"><i class="fas fa-search" aria-hidden="true"></i></span>
-                                                <input type="search" wire:model="search" wire:keydown.enter.prevent
-                                                    class="form-control" aria-label="Buscar cuenta contable"
-                                                    placeholder="Buscar cuenta por código o nombre">
-                                            </div>
-                                            @if(!empty($search))
-                                            <div class="card card-widget widget-user-2 position-absolute w-100 bg-white shadow"
-                                                style="z-index: 1000; top: 100%; left: 0; right: 0; max-height: 300px; overflow-y: auto; border: 1px solid #ddd; border-top: none;">
-                                                <div class="card-footer p-0">
-                                                    <ul class="nav flex-column nav-pills">
-                                                        @forelse ($planCuentasBuscador as $key => $plan)
-                                                        <li class="nav-item">
-                                                            <a wire:click="agregarCuenta({{ $plan->id }});"
-                                                                class="nav-link">
-                                                                {{ $plan->nombre }} <span
-                                                                    class="float-end badge bg-primary">{{ $plan->codigo }}</span>
-                                                            </a>
-                                                        </li>
-                                                        @empty
-                                                        <li class="nav-item">
-                                                            No hay resultados
-                                                        </li>
-                                                        @endforelse
-                                                    </ul>
-                                                </div>
-                                            </div>
-                                            @endif
-                                        </div>
-                                    </div>
-
-                                    <div class="table-responsive">
-                                    <table class="table table-hover mb-0">
-                                        <thead>
-                                            <tr>
-                                                <th>Cuenta</th>
-                                                <th>Opción</th>
-                                                <th>Centro de costos</th>
-                                                <th>Debe</th>
-                                                <th>Haber</th>
-                                                <th>Acción</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            @forelse ($this->asientos as $key => $asi)
-                                            <tr>
-                                                <td><b>{{ $asi['cuenta_codigo'] }}</b> {{ $asi['cuenta_nombre'] }}
-                                                </td>
-                                                <td>
-                                                    @if ($asi['debe_haber'])
-                                                    <div class="form-group">
-                                                        <div class="form-check form-switch">
-                                                            <input type="checkbox" class="form-check-input"
-                                                                id="customSwitch{{ $key }}" checked
-                                                                wire:click="actualizarDebHaber({{ $key }})">
-                                                            <label class="form-check-label"
-                                                                for="customSwitch{{ $key }}">Debe</label>
-                                                        </div>
-                                                    </div>
-                                                    @else
-                                                    <div class="form-group">
-                                                        <div class="form-check form-switch">
-                                                            <input type="checkbox" class="form-check-input"
-                                                                id="customSwitch{{ $key }}"
-                                                                wire:click="actualizarDebHaber({{ $key }})">
-                                                            <label class="form-check-label"
-                                                                for="customSwitch{{ $key }}">Haber</label>
-                                                        </div>
-                                                    </div>
-                                                    @endif
-                                                </td>
-                                                <td>
-                                                    <select class="form-select form-select-sm" id="centro-{{ $key }}"
-                                                        wire:change="actualizarCentro({{ $key }}, $event.target.value)">
-                                                        <option value="0" {{ $asi['sedes_centro_costos'] == 0 ? 'selected' : '' }}>
-                                                            Ninguno</option>
-                                                        @foreach ($sedes as $se)
-                                                        <optgroup label="{{ $se->name }}">
-                                                            @foreach ($centro_costos->where('sede_id', $se->id) as $sedeCentro)
-                                                            <option value="{{ $sedeCentro->id }}" {{ $asi['sedes_centro_costos'] == $sedeCentro->id ? 'selected' : '' }}>
-                                                                <b>{{ optional($sedeCentro->sede)->name ?? 'Sin sede' }}</b> -
-                                                                {{ optional($sedeCentro->centroCostos)->name ?? 'Sin centro de costos' }}
-                                                            </option>
-                                                            @endforeach
-                                                        </optgroup>
-                                                        @endforeach
-                                                    </select>
-                                                </td>
-                                                <td style="width: 40px;">
-                                                    <input class="form-control form-control-sm" type="number"
-                                                        step="0.02" placeholder="0.00" id="debe-{{ $key }}"
-                                                        value="{{ $asi['debe'] }}"
-                                                        wire:change="actualizarValores({{ $key }}, $event.target.value)"
-                                                        aria-label="Importe"
-                                                        {{ $asi['debe_haber'] ? '' : 'disabled' }}>
-                                                </td>
-                                                <td style="width: 40px;">
-                                                    <input class="form-control form-control-sm" type="number"
-                                                        step="0.02" placeholder="0.00" id="haber-{{ $key }}"
-                                                        value="{{ $asi['haber'] }}"
-                                                        wire:change="actualizarValores({{ $key }}, $event.target.value)"
-                                                        aria-label="Importe"
-                                                        {{ $asi['debe_haber'] ? 'disabled' : '' }}>
-                                                </td>
-                                                <td class="text-center">
-                                                    <a class="ms-2 text-primary"
-                                                        wire:click="elminarCuenta({{ $key }})"><i
-                                                            class="fa fa-trash"></i></a>
-                                                </td>
-                                            </tr>
-                                            @empty
-                                            <tr>
-                                                <td class="text-center" colspan="6">Sin cuentas</td>
-                                            </tr>
-                                            @endforelse
-
-                                        </tbody>
-                                    </table>
+                        @endif
+                        @php
+                            $totalDebe = $totalHaber = 0;
+                        @endphp
+                        @forelse ($this->asientos as $key => $asi)
+                            @php
+                                $ladoDebe = (bool) $asi['debe_haber'];
+                                $totalDebe += (int) round((float) $asi['debe'] * 100);
+                                $totalHaber += (int) round((float) $asi['haber'] * 100);
+                            @endphp
+                            <div class="linea-asiento" wire:key="linea-{{ $id_seleccionado }}-{{ $key }}-{{ $asi['cuenta_id'] }}">
+                                <div class="nombre-cuenta">
+                                    <strong class="d-block">{{ $asi['cuenta_codigo'] }}</strong>{{ $asi['cuenta_nombre'] }}
+                                </div>
+                                <div class="centro-asiento">
+                                    <label for="centro-{{ $key }}">Centro de costos</label>
+                                    <select id="centro-{{ $key }}" class="form-select" wire:change="actualizarCentro({{ $key }}, $event.target.value)">
+                                        <option value="0" {{ !$asi['sedes_centro_costos'] ? 'selected' : '' }}>Ninguno</option>
+                                        @foreach ($sedes as $se)
+                                            <optgroup label="{{ $se->name }}">
+                                                @foreach ($centro_costos->where('sede_id', $se->id) as $centro)
+                                                    <option value="{{ $centro->id }}" {{ $asi['sedes_centro_costos'] == $centro->id ? 'selected' : '' }}>
+                                                        {{ optional($centro->sede)->name ?? 'Sin sede' }} · {{ optional($centro->centroCostos)->name ?? 'Sin centro de costos' }}
+                                                    </option>
+                                                @endforeach
+                                            </optgroup>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div>
+                                    <span class="d-block fw-bold">Movimiento</span>
+                                    <div class="btn-group w-100" role="group" aria-label="Movimiento de {{ $asi['cuenta_codigo'] }}">
+                                        @foreach (['Debe', 'Haber'] as $lado)
+                                            @php $activo = ($lado === 'Debe') === $ladoDebe; @endphp
+                                            <button type="button" class="btn {{ $activo ? 'btn-primary' : 'btn-default' }}"
+                                                    aria-pressed="{{ $activo ? 'true' : 'false' }}"
+                                                    @if (!$activo) wire:click="actualizarDebHaber({{ $key }})" title="Cambiar y reiniciar el importe" @endif>{{ $lado }}</button>
+                                        @endforeach
                                     </div>
                                 </div>
+                                <div wire:key="valor-{{ $key }}-{{ $ladoDebe ? 'debe' : 'haber' }}">
+                                    <label for="monto-{{ $key }}">Importe</label>
+                                    <div class="input-group">
+                                        <span class="input-group-text">$</span>
+                                        <input id="monto-{{ $key }}" class="form-control text-end" type="number" step="0.01" inputmode="decimal"
+                                               value="{{ $ladoDebe ? $asi['debe'] : $asi['haber'] }}"
+                                               wire:change="actualizarValores({{ $key }}, $event.target.value)">
+                                    </div>
+                                </div>
+                                <button type="button" class="btn btn-outline-danger quitar-cuenta" title="Quitar cuenta"
+                                        aria-label="Quitar cuenta {{ $asi['cuenta_codigo'] }}" wire:click="elminarCuenta({{ $key }})"><i class="fas fa-trash"></i></button>
                             </div>
+                        @empty
+                            <div class="text-center text-muted pt-4 pb-2">
+                                <i class="fas fa-layer-group fa-2x mb-2" aria-hidden="true"></i>
+                                <strong class="d-block">Aún no hay cuentas</strong>
+                                Busca y selecciona al menos dos cuentas para registrar el asiento.
+                            </div>
+                        @endforelse
+                    </section>
+                </div>
+                @php $saldoAsiento = abs($totalDebe - $totalHaber); @endphp
+                <div class="modal-footer">
+                    <div class="balance-asiento me-auto" aria-live="polite">
+                        <div>Debe<strong>$ {{ number_format($totalDebe / 100, 2) }}</strong></div>
+                        <div>Haber<strong>$ {{ number_format($totalHaber / 100, 2) }}</strong></div>
+                        <div class="{{ $saldoAsiento ? 'text-danger' : ($totalDebe > 0 ? 'text-success' : '') }}">
+                            {{ !$saldoAsiento && $totalDebe > 0 ? 'Cuadrado' : 'Diferencia' }}
+                            <strong>$ {{ number_format($saldoAsiento / 100, 2) }}</strong>
                         </div>
                     </div>
-                    <div class="modal-footer justify-content-between">
-                        <button type="button" class="btn btn-default" data-bs-dismiss="modal">Cerrar</button>
-                        <button type="submit" class="btn btn-primary" wire:loading.attr="disabled" wire:target="store">Guardar asiento</button>
-                    </div>
-                </form>
-            </div>
+                    <button type="button" class="btn btn-default" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary" wire:loading.attr="disabled" wire:target="store">
+                        <i class="fas fa-save me-1" aria-hidden="true"></i>Guardar asiento
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 </div>
