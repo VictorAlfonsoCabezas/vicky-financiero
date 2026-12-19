@@ -66,6 +66,7 @@ class DebitoAutomaticoComponent extends Component
                 'mensaje'=>'Selecciona una cuenta habilitada del socio.']);
             return;
         }
+        
         $interes = $mora ? round(BaseController::calculoInteresMoraLetraValorMensual($id), 2) : 0;
         $this->dispatchBrowserEvent('notificarAccion', [
             'id' => $id, 'customer_tipo_id' => $cuenta->id, 'mora' => $mora,
