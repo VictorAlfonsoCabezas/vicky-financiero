@@ -235,33 +235,12 @@ class CuentasComponent extends Component
         // Emitir evento a JavaScript
         $this->dispatchBrowserEvent('mostrar-pdf', ['pdf' => $pdfBase64]);
     }
-    private function ultimoDebitoAutomatico(Customer $cliente)
-    {
-        return CustomerMovimiento::join('type_transactions as tipo', 'tipo.id', '=', 'customer_movimientos.type_transaction_id')
-            ->join('customer_tipo_ahorros as cuenta', 'cuenta.id', '=', 'customer_movimientos.customer_tipo_ahorro_id')
-            ->where('customer_movimientos.company_id', Auth::user()->company_id)
-            ->where('customer_movimientos.customer_code', $cliente->code)
-            ->where('cuenta.company_id', Auth::user()->company_id)
-            ->where('cuenta.customer_id', $cliente->id)->where('cuenta.status', true)
-            ->where('customer_movimientos.status', true)->where('tipo.name_corto', 'DEA')
-            ->orderByDesc('customer_movimientos.date_created')->orderByDesc('customer_movimientos.hour_created')
-            ->orderByDesc('customer_movimientos.id')->first(['customer_movimientos.*']);
-    }
-
-    private function mostrarCuentaDelSocio(Customer $cliente)
-    {
-        $this->customer_selec = $cliente->id;
-        $this->cuenta_selec = 0;
-        $debito = $this->ultimoDebitoAutomatico($cliente);
-        if ($debito) {
-            $this->cuentaSeleccionada($debito->customer_tipo_ahorro_id);
-        }
-    }
-
     public function seleccionarCliente($id)
     {
-        $this->mostrarCuentaDelSocio(Customer::where('company_id', Auth::user()->company_id)->findOrFail($id));
+        $this->customer_selec = $id;
+        $this->cuenta_selec = 0;
     }
+
     public function abrirModalTipo()
     {
         $this->confirmacionCuenta = '';
@@ -2326,9 +2305,8 @@ class CuentasComponent extends Component
     public function mount($customer_id)
     {
         if ($customer_id > 0) {
-
+            $this->customer_selec = $customer_id;
             $customerFind = Customer::where('company_id', Auth::user()->company_id)->findOrFail($customer_id);
-            $this->mostrarCuentaDelSocio($customerFind);
             $this->search = $customerFind->numero_documento;
         }
         $tipoAhorros = TipoAhorros::where('company_id', Auth::user()->company_id)->where('status', true)->get();
@@ -2432,7 +2410,6 @@ class CuentasComponent extends Component
             ->where('status', true)
             ->orderBy('created_at', 'DESC')
             ->paginate(13);
-        $ultimoDebito = $cliente ? $this->ultimoDebitoAutomatico($cliente) : null;
         if (isset($cliente->code)) {
             if ($this->cuenta_selec > 0) {
                 $detalle = CustomerMovimiento::select('customer_movimientos.*', 'type_transactions.name_corto')
@@ -2477,6 +2454,6 @@ class CuentasComponent extends Component
             $bancos = Bancos::where('company_id', $company->id)->where('tipo_cuenta_id', '=', 0)->where('status', true)->get();
         }
 
-        return view('livewire.cuentas.cuentas-component', compact('customer', 'cliente', 'cuentas', 'detalle', 'ultimoDebito', 'filesCuenta', 'company', 'clientesTodos', 'bancos'));
+        return view('livewire.cuentas.cuentas-component', compact('customer', 'cliente', 'cuentas', 'detalle', 'filesCuenta', 'company', 'clientesTodos', 'bancos'));
     }
 }
