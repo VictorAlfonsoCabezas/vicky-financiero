@@ -50,17 +50,7 @@ class AsientoDebitoAutomatico
                     }
                 }
 
-                $cuenta = CustomerTipoAhorros::where('company_id', $empresa)->where('customer_id', $credito->customer_id)
-                    ->findOrFail($dea->customer_tipo_ahorro_id);
-                $tipo = TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
-                $config = self::plantilla($empresa, $dea->type_transaction_id);
-                $retiro = $tipo->config_plan_retiro_id
-                    ? ConfigPlanHeader::where('company_id', $empresa)->where('status', true)->findOrFail($tipo->config_plan_retiro_id)
-                    : $config;
-                $pago = self::plantilla($empresa, $pca->type_transaction_id);
-                [$lineas, $haberCentavos] = self::distribuir($cuota, $credito->cuotas_pagar * 30,
-                    self::cuentas($retiro, true), self::cuentas($pago, false));
-
+                [$config, $lineas, $haberCentavos] = self::preparar($dea, $pca, $cuota, $credito);
                 $existentes = AsientosHeader::where('company_id', $empresa)->where('status', true)
                     ->whereIn('customer_movimiento_id', $par->pluck('id'))->lockForUpdate()->get();
                 $asiento = $existentes->first() ?: new AsientosHeader();
@@ -98,6 +88,23 @@ class AsientoDebitoAutomatico
         } catch (\DomainException $e) {
             return ['code' => '204', 'msg' => $e->getMessage()];
         }
+    }
+
+    public static function preparar(CustomerMovimiento $dea, CustomerMovimiento $pca, CreditFolderDetail $cuota, CreditFolderHeader $credito): array
+    {
+        $empresa = $dea->company_id;
+        $cuenta = CustomerTipoAhorros::where('company_id', $empresa)->where('customer_id', $credito->customer_id)
+            ->findOrFail($dea->customer_tipo_ahorro_id);
+        $tipo = TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
+        $config = self::plantilla($empresa, $dea->type_transaction_id);
+        $retiro = $tipo->config_plan_retiro_id
+            ? ConfigPlanHeader::where('company_id', $empresa)->where('status', true)->findOrFail($tipo->config_plan_retiro_id)
+            : $config;
+        $pago = self::plantilla($empresa, $pca->type_transaction_id);
+        [$lineas, $haberCentavos] = self::distribuir($cuota, $credito->cuotas_pagar * 30,
+            self::cuentas($retiro, true), self::cuentas($pago, false));
+
+        return [$config, $lineas, $haberCentavos];
     }
 
     private static function plantilla($empresa, $tipo)

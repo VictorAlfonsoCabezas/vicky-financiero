@@ -322,6 +322,29 @@ class AsientosComponent extends Component
         $this->resetValidation();
     }
 
+    public function revisarDebito(int $id, ?string $firma = null)
+    {
+        try {
+            $resultado = \App\Services\RegularizarDebitoAutomatico::revisar($id, $firma);
+            if ($firma === null) {
+                $this->dispatchBrowserEvent('confirmarRegularizacion', $resultado);
+                return;
+            }
+            $mensaje = "Asiento #$id regularizado sin repetir el cobro. " . $resultado['msg'];
+            $color = empty($resultado['warning']) ? 'success' : 'warning';
+        } catch (\DomainException $e) {
+            $mensaje = $e->getMessage();
+            $color = 'warning';
+        } catch (\Throwable $e) {
+            report($e);
+            $mensaje = 'No se pudo verificar el asiento y sus cuentas. No se aplicaron cambios.';
+            $color = 'danger';
+        }
+        $this->dispatchBrowserEvent('alertaGrande', [
+            'titulo' => 'Regularización de débito', 'mensaje' => $mensaje, 'color' => $color,
+        ]);
+    }
+
     public function confirmarElminarAsiento($id)
     {
         $boveda = AsientosHeader::find($id);

@@ -1,0 +1,350 @@
+diff --git a/app/Http/Livewire/Asientos/AsientosComponent.php b/app/Http/Livewire/Asientos/AsientosComponent.php
+index 78f9003e..8df15fe1 100644
+--- a/app/Http/Livewire/Asientos/AsientosComponent.php
++++ b/app/Http/Livewire/Asientos/AsientosComponent.php
+@@ -322,6 +322,29 @@ class AsientosComponent extends Component
+         $this->resetValidation();
+     }
+ 
++    public function revisarDebito(int $id, ?string $firma = null)
++    {
++        try {
++            $resultado = \App\Services\RegularizarDebitoAutomatico::revisar($id, $firma);
++            if ($firma === null) {
++                $this->dispatchBrowserEvent('confirmarRegularizacion', $resultado);
++                return;
++            }
++            $mensaje = "Asiento #$id regularizado sin repetir el cobro. " . $resultado['msg'];
++            $color = empty($resultado['warning']) ? 'success' : 'warning';
++        } catch (\DomainException $e) {
++            $mensaje = $e->getMessage();
++            $color = 'warning';
++        } catch (\Throwable $e) {
++            report($e);
++            $mensaje = 'No se pudo verificar el asiento y sus cuentas. No se aplicaron cambios.';
++            $color = 'danger';
++        }
++        $this->dispatchBrowserEvent('alertaGrande', [
++            'titulo' => 'Regularización de débito', 'mensaje' => $mensaje, 'color' => $color,
++        ]);
++    }
++
+     public function confirmarElminarAsiento($id)
+     {
+         $boveda = AsientosHeader::find($id);
+diff --git a/app/Models/AsientosHeader.php b/app/Models/AsientosHeader.php
+index a33237db..803901c1 100644
+--- a/app/Models/AsientosHeader.php
++++ b/app/Models/AsientosHeader.php
+@@ -699,7 +699,6 @@ class AsientosHeader extends Model
+                     case 'PC': //PAGO CREDITOS
+                     case 'PCA': //PAGO CREDITOS AUTOMATICO
+                     case 'PCI': //PAGO CREDITOS INCOBRABLES
+-                        AsientosDetalle::where('company_id', Auth::user()->company_id)->where('asientos_header_id', $asientosHeader->id)->delete();
+                         $cuotaPago = $movimientos->creditFolderDetails;
+                         if (!$cuotaPago) {
+ 
+@@ -718,6 +717,7 @@ class AsientosHeader extends Model
+                             ];
+                         }
+ 
++                        AsientosDetalle::where('company_id', Auth::user()->company_id)->where('asientos_header_id', $asientosHeader->id)->delete();
+                         if (isset($prestamo->tipo_pago) && $prestamo->tipo_pago == "MENSUAL") {
+                             $diasPrestamos = $prestamo->cuotas_pagar * 30;
+                             $valorPagoContable = 0;
+diff --git a/app/Services/AsientoDebitoAutomatico.php b/app/Services/AsientoDebitoAutomatico.php
+index 5431e7e1..51b39f11 100644
+--- a/app/Services/AsientoDebitoAutomatico.php
++++ b/app/Services/AsientoDebitoAutomatico.php
+@@ -50,17 +50,7 @@ class AsientoDebitoAutomatico
+                     }
+                 }
+ 
+-                $cuenta = CustomerTipoAhorros::where('company_id', $empresa)->where('customer_id', $credito->customer_id)
+-                    ->findOrFail($dea->customer_tipo_ahorro_id);
+-                $tipo = TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
+-                $config = self::plantilla($empresa, $dea->type_transaction_id);
+-                $retiro = $tipo->config_plan_retiro_id
+-                    ? ConfigPlanHeader::where('company_id', $empresa)->where('status', true)->findOrFail($tipo->config_plan_retiro_id)
+-                    : $config;
+-                $pago = self::plantilla($empresa, $pca->type_transaction_id);
+-                [$lineas, $haberCentavos] = self::distribuir($cuota, $credito->cuotas_pagar * 30,
+-                    self::cuentas($retiro, true), self::cuentas($pago, false));
+-
++                [$config, $lineas, $haberCentavos] = self::preparar($dea, $pca, $cuota, $credito);
+                 $existentes = AsientosHeader::where('company_id', $empresa)->where('status', true)
+                     ->whereIn('customer_movimiento_id', $par->pluck('id'))->lockForUpdate()->get();
+                 $asiento = $existentes->first() ?: new AsientosHeader();
+@@ -100,6 +90,23 @@ class AsientoDebitoAutomatico
+         }
+     }
+ 
++    public static function preparar(CustomerMovimiento $dea, CustomerMovimiento $pca, CreditFolderDetail $cuota, CreditFolderHeader $credito): array
++    {
++        $empresa = $dea->company_id;
++        $cuenta = CustomerTipoAhorros::where('company_id', $empresa)->where('customer_id', $credito->customer_id)
++            ->findOrFail($dea->customer_tipo_ahorro_id);
++        $tipo = TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
++        $config = self::plantilla($empresa, $dea->type_transaction_id);
++        $retiro = $tipo->config_plan_retiro_id
++            ? ConfigPlanHeader::where('company_id', $empresa)->where('status', true)->findOrFail($tipo->config_plan_retiro_id)
++            : $config;
++        $pago = self::plantilla($empresa, $pca->type_transaction_id);
++        [$lineas, $haberCentavos] = self::distribuir($cuota, $credito->cuotas_pagar * 30,
++            self::cuentas($retiro, true), self::cuentas($pago, false));
++
++        return [$config, $lineas, $haberCentavos];
++    }
++
+     private static function plantilla($empresa, $tipo)
+     {
+         $configs = ConfigPlanHeader::where('company_id', $empresa)->where('type_transaction_id', $tipo)
+diff --git a/app/Services/RegularizarDebitoAutomatico.php b/app/Services/RegularizarDebitoAutomatico.php
+new file mode 100644
+index 00000000..a4231556
+--- /dev/null
++++ b/app/Services/RegularizarDebitoAutomatico.php
+@@ -0,0 +1,106 @@
++<?php
++
++namespace App\Services;
++
++use App\Models\AsientosHeader;
++use App\Models\Company;
++use App\Models\CreditFolderDetail;
++use App\Models\CreditFolderHeader;
++use App\Models\CustomerMovimiento;
++use App\Models\TypeTransaction;
++use Illuminate\Support\Facades\Auth;
++use Illuminate\Support\Facades\DB;
++
++class RegularizarDebitoAutomatico
++{
++    // Sin confirmación solo consulta. Al confirmar se valida de nuevo bajo bloqueo.
++    public static function revisar(int $id, ?string $confirmacion = null): array
++    {
++        return DB::transaction(function () use ($id, $confirmacion) {
++            $empresa = Auth::user()->company_id;
++            $asiento = AsientosHeader::where('company_id', $empresa)->where('status', true)
++                ->lockForUpdate()->findOrFail($id);
++            if ($asiento->manual || $asiento->adicional_ahorro || !$asiento->pendiente_contable
++                || strpos($asiento->descripcion, 'credit_folder_details_id') === false || $asiento->detalles()->exists()) {
++                throw new \DomainException('Solo se pueden regularizar asientos automáticos pendientes sin detalle por falta de cuota.');
++            }
++            $tipos = TypeTransaction::where('company_id', $empresa)->whereIn('name_corto', ['DEA','PCA'])
++                ->get();
++            if ($tipos->count() !== 2 || $tipos->pluck('name_corto')->unique()->count() !== 2) {
++                throw new \DomainException('Revisa la configuración de los tipos DEA y PCA.');
++            }
++            $movimientos = CustomerMovimiento::where('company_id', $empresa)->where('status', true);
++            $pca = (clone $movimientos)->where('type_transaction_id', $tipos->firstWhere('name_corto','PCA')->id)
++                ->lockForUpdate()->find($asiento->customer_movimiento_id);
++            if (!$pca || $pca->credit_folder_details_id || $pca->credit_folder_header_id || !$pca->hour_created
++                || !Company::findOrFail($empresa)->puedeContabilizar($pca->date_created)) {
++                throw new \DomainException('El PCA ya tiene referencias, no está activo o la fecha no admite contabilización.');
++            }
++
++            // No inferir el vínculo por correlativos ni por coincidencia de importe solamente.
++            $pares = (clone $movimientos)->whereIn('type_transaction_id', $tipos->pluck('id'))
++                ->where('customer_id', $pca->customer_id)->where('date_created', $pca->date_created)
++                ->where('hour_created', $pca->hour_created)->where('user_created_id', $pca->user_created_id)
++                ->lockForUpdate()->get();
++            $dea = $pares->firstWhere('type_transaction_id', $tipos->firstWhere('name_corto','DEA')->id);
++            if ($pares->count() !== 2 || !$dea || !$dea->credit_folder_details_id || !$dea->credit_folder_header_id
++                || round($dea->valor_movimiento * 100) != round($pca->valor_movimiento * 100)) {
++                throw new \DomainException("PCA #$pca->id sin cuota. No hay un débito único del mismo socio, usuario, hora e importe.");
++            }
++            $otros = (clone $movimientos)->where('credit_folder_details_id', $dea->credit_folder_details_id)
++                ->where('id', '!=', $dea->id)->lockForUpdate()->pluck('id');
++            if ($otros->isNotEmpty()) {
++                throw new \DomainException("PCA #$pca->id sin cuota. La cuota ID $dea->credit_folder_details_id ya tiene otros movimientos activos: "
++                    . $otros->implode(', ') . '. Verifica un posible pago duplicado antes de conciliar.');
++            }
++            $credito = CreditFolderHeader::where('company_id', $empresa)->where('customer_id', $pca->customer_id)
++                ->lockForUpdate()->find($dea->credit_folder_header_id);
++            $cuota = CreditFolderDetail::where('company_id', $empresa)->lockForUpdate()->find($dea->credit_folder_details_id);
++            if (!$credito || !$cuota || $cuota->code_folder_header !== $credito->code || $credito->tipo_pago !== 'MENSUAL'
++                || $credito->cuotas_pagar <= 0 || $cuota->status !== 'PAGADA' || $cuota->tipo_pago !== 'DEBITO AUTOMATICO'
++                || $cuota->date_pay !== $pca->date_created || $cuota->hour_pay !== $pca->hour_created
++                || $cuota->user_pay_id != $pca->user_created_id || round($cuota->valor_pagado * 100) != round($pca->valor_movimiento * 100)) {
++                throw new \DomainException("El pago de la cuota del DEA #$dea->id no coincide con el PCA #$pca->id. Requiere conciliación manual.");
++            }
++
++            $previos = AsientosHeader::where('company_id', $empresa)->where('status', true)
++                ->whereIn('customer_movimiento_id', [$dea->id, $pca->id])->where('id', '!=', $id)
++                ->lockForUpdate()->get();
++            $anterior = $previos->first();
++            if ($previos->count() > 1 || ($anterior && ($anterior->customer_movimiento_id != $dea->id
++                || $anterior->manual || $anterior->adicional_ahorro || AsientosHeader::estaCuadrado($anterior->id)))) {
++                throw new \DomainException('Existe otro asiento manual, cuadrado o ambiguo. No se puede sustituir.');
++            }
++            [$config, $lineas, $haber] = AsientoDebitoAutomatico::preparar($dea, $pca, $cuota, $credito);
++            $debe = (int) round($dea->valor_movimiento * 100);
++            $texto = "El PCA #$pca->id no tiene cuota ni crédito. Se vinculará al DEA #$dea->id, crédito #$credito->id, cuota $cuota->numero_cuota (ID $cuota->id). ";
++            if ($anterior) {
++                $texto .= "Se desactivará el asiento descuadrado #$anterior->id y sus líneas. ";
++            }
++            $texto .= sprintf('El asiento #%d consolidará %d líneas. Debe $%.2f, Haber $%.2f, diferencia $%.2f. No se volverá a cobrar.',
++                $id, count($lineas), $debe / 100, $haber / 100, abs($debe - $haber) / 100);
++            $detallePrevio = $anterior ? $anterior->detalles()->lockForUpdate()->get()->toArray() : [];
++            $firma = hash_hmac('sha256', serialize([$empresa, Auth::id(), $texto, $config->id, $lineas, $detallePrevio,
++                $asiento->getAttributes(), optional($anterior)->updated_at, $dea->getAttributes(), $pca->getAttributes()]), config('app.key'));
++            if ($confirmacion === null) {
++                return ['id' => $id, 'texto' => $texto, 'firma' => $firma];
++            }
++            if (!hash_equals($firma, $confirmacion)) {
++                throw new \DomainException('Los datos cambiaron. Vuelve a revisar el asiento.');
++            }
++            if ($anterior) {
++                $anterior->detalles()->update(['status' => false]);
++                $anterior->status = false;
++                $anterior->saveOrFail();
++            }
++            $pca->credit_folder_details_id = $cuota->id;
++            $pca->credit_folder_header_id = $credito->id;
++            $pca->saveOrFail();
++            $resultado = AsientosHeader::recalcularAsientos($dea->id);
++            if ($resultado['code'] !== '200' || !empty($resultado['skipped']) || !$asiento->detalles()->exists()) {
++                throw new \DomainException($resultado['msg']);
++            }
++            return $resultado;
++        });
++    }
++}
+diff --git a/resources/views/livewire/asientos/asientos-component.blade.php b/resources/views/livewire/asientos/asientos-component.blade.php
+index 35f2f891..2e3ce805 100644
+--- a/resources/views/livewire/asientos/asientos-component.blade.php
++++ b/resources/views/livewire/asientos/asientos-component.blade.php
+@@ -67,6 +67,11 @@
+                     <strong class="text-danger">Diferencia $ {{ number_format($diferencia / 100, 2) }}</strong>
+                 @endif
+                 <div class="d-flex gap-1 ms-auto" role="group" aria-label="Acciones del asiento {{ $a->id }}">
++                    @if (!$a->manual && $a->pendiente_contable && $a->detalles->isEmpty() && strpos($a->descripcion, 'credit_folder_details_id') !== false)
++                        <button type="button" class="btn btn-warning btn-sm" wire:click="revisarDebito({{ $a->id }})" wire:loading.attr="disabled">
++                            <i class="fas fa-search me-1" aria-hidden="true"></i>Revisar débito
++                        </button>
++                    @endif
+                     <button class="btn btn-default btn-sm" type="button" wire:click="abrirModal({{ $a->id }})"
+                             data-bs-toggle="modal" data-bs-target="#modalGeneral" title="Agregar forma de pago" aria-label="Agregar forma de pago">FP</button>
+                     <button class="btn btn-default btn-sm" type="button" wire:click="abrirModal({{ $a->id }})"
+@@ -299,6 +304,23 @@
+         });
+     });
+ 
++    window.addEventListener('confirmarRegularizacion', async function (event) {
++        const { id, texto, firma } = event.detail;
++        const respuesta = await Swal.fire({
++            title: 'Regularizar asiento #' + id,
++            text: texto,
++            icon: 'warning',
++            showCancelButton: true,
++            focusCancel: true,
++            confirmButtonText: 'Regularizar asiento',
++            cancelButtonText: 'Cancelar'
++        });
++        if (respuesta.isConfirmed || respuesta.value === true) {
++            Livewire.find(document.getElementById('modalGeneral').closest('[wire\\:id]').getAttribute('wire:id'))
++                .call('revisarDebito', id, firma);
++        }
++    });
++
+     window.addEventListener('notificarEliminar', function(event) {
+         var id = event.detail.id;
+         console.log(id, event);
+diff --git a/tests/Feature/AsientoDebitoAutomaticoTest.php b/tests/Feature/AsientoDebitoAutomaticoTest.php
+index 72b1467c..adea91fc 100644
+--- a/tests/Feature/AsientoDebitoAutomaticoTest.php
++++ b/tests/Feature/AsientoDebitoAutomaticoTest.php
+@@ -59,6 +59,92 @@ class AsientoDebitoAutomaticoTest extends TestCase
+         });
+     }
+ 
++    private function prepararHistorico()
++    {
++        DB::statement('ALTER TABLE customer_movimientos ADD COLUMN user_created_id integer');
++        DB::statement('ALTER TABLE credit_folder_details ADD COLUMN user_pay_id integer');
++        DB::statement('ALTER TABLE credit_folder_details ADD COLUMN date_pay');
++        DB::statement('ALTER TABLE credit_folder_details ADD COLUMN hour_pay');
++        DB::table('customer_movimientos')->update(['user_created_id'=>1]);
++        DB::table('credit_folder_details')->update(['user_pay_id'=>1,'date_pay'=>'2026-12-19','hour_pay'=>'11:33:18']);
++        DB::table('customer_movimientos')->where('id',2)->update(['credit_folder_details_id'=>null,'credit_folder_header_id'=>null]);
++        DB::statement("INSERT INTO asientos_header (id,company_id,manual,status,customer_movimiento_id,descripcion)
++            VALUES (1294,1,0,1,1,'ASIENTO AUTOMATICO'),(1295,1,0,1,2,'[PENDIENTE CONTABLE] Falta credit_folder_details_id')");
++        DB::statement('INSERT INTO asientos_detalle (company_id,asientos_header_id,valor,debe_haber,status) VALUES (1,1294,181.24,1,1)');
++    }
++
++    public function test_regulariza_sin_cobrar_y_conserva_el_asiento_anterior_inactivo()
++    {
++        $this->prepararHistorico();
++        $vista = \App\Services\RegularizarDebitoAutomatico::revisar(1295);
++        $this->assertNull(CustomerMovimiento::find(2)->credit_folder_details_id);
++        $this->assertEquals(0, AsientosHeader::find(1295)->detalles()->count());
++        $resultado = \App\Services\RegularizarDebitoAutomatico::revisar(1295, $vista['firma']);
++        $this->assertSame('200', $resultado['code']);
++        $this->assertEquals(2, CustomerMovimiento::count());
++        $this->assertEquals(1, CustomerMovimiento::find(2)->credit_folder_details_id);
++        $this->assertEquals(1, CustomerMovimiento::find(2)->credit_folder_header_id);
++        $this->assertEquals(0, AsientosHeader::find(1294)->status);
++        $this->assertEquals(0, AsientosHeader::find(1294)->detalles()->first()->status);
++        $this->assertEquals(4, AsientosHeader::find(1295)->detalles()->count());
++        $this->assertTrue(AsientosHeader::estaCuadrado(1295));
++        $this->expectException(\DomainException::class);
++        \App\Services\RegularizarDebitoAutomatico::revisar(1295, $vista['firma']);
++    }
++
++    public function test_bloquea_otro_movimiento_de_la_cuota_entre_revision_y_confirmacion()
++    {
++        $this->prepararHistorico();
++        $vista = \App\Services\RegularizarDebitoAutomatico::revisar(1295);
++        DB::table('customer_movimientos')->insert(['id'=>1794,'company_id'=>1,'credit_folder_details_id'=>1,'status'=>1]);
++        try {
++            \App\Services\RegularizarDebitoAutomatico::revisar(1295, $vista['firma']);
++            $this->fail('Debía bloquear la duplicación');
++        } catch (\DomainException $e) {
++            $this->assertStringContainsString('1794', $e->getMessage());
++        }
++        $this->assertNull(CustomerMovimiento::find(2)->credit_folder_details_id);
++        $this->assertEquals(1, AsientosHeader::find(1294)->status);
++        $this->assertEquals(0, AsientosHeader::find(1295)->detalles()->count());
++    }
++
++    public function test_fallo_de_regularizacion_restaurara_los_dos_asientos_y_el_pago()
++    {
++        $this->prepararHistorico();
++        $vista = \App\Services\RegularizarDebitoAutomatico::revisar(1295);
++        DB::statement("CREATE TRIGGER fallo BEFORE INSERT ON asientos_detalle WHEN NEW.debe_haber=0
++            BEGIN SELECT RAISE(ABORT, 'fallo de prueba'); END");
++        try {
++            \App\Services\RegularizarDebitoAutomatico::revisar(1295, $vista['firma']);
++            $this->fail('Se esperaba el fallo al registrar el Haber');
++        } catch (\Illuminate\Database\QueryException $error) {
++            $this->assertStringContainsString('fallo de prueba', $error->getMessage());
++        }
++        $this->assertEquals(1, AsientosHeader::find(1294)->status);
++        $this->assertEquals(1, AsientosHeader::find(1294)->detalles()->first()->status);
++        $this->assertEquals(2, AsientosHeader::find(1295)->customer_movimiento_id);
++        $this->assertTrue(AsientosHeader::find(1295)->pendiente_contable);
++        $this->assertEquals(0, AsientosHeader::find(1295)->detalles()->count());
++        $this->assertNull(CustomerMovimiento::find(2)->credit_folder_details_id);
++    }
++
++    public function test_no_sustituye_el_asiento_manual_ni_confirma_una_vista_desactualizada()
++    {
++        $this->prepararHistorico();
++        $vista = \App\Services\RegularizarDebitoAutomatico::revisar(1295);
++        DB::table('asientos_detalle')->update(['valor'=>180]);
++        try {
++            \App\Services\RegularizarDebitoAutomatico::revisar(1295, $vista['firma']);
++            $this->fail('La confirmación ya no corresponde al detalle actual');
++        } catch (\DomainException $error) {
++            $this->assertStringContainsString('cambiaron', $error->getMessage());
++        }
++        DB::table('asientos_header')->where('id',1294)->update(['manual'=>1]);
++        $this->expectException(\DomainException::class);
++        $this->expectExceptionMessage('manual');
++        \App\Services\RegularizarDebitoAutomatico::revisar(1295);
++    }
++
+     public function test_un_asiento_desde_ambos_movimientos()
+     {
+         foreach ([1,2] as $id) {

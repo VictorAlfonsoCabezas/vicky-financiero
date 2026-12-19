@@ -699,7 +699,6 @@ class AsientosHeader extends Model
                     case 'PC': //PAGO CREDITOS
                     case 'PCA': //PAGO CREDITOS AUTOMATICO
                     case 'PCI': //PAGO CREDITOS INCOBRABLES
-                        AsientosDetalle::where('company_id', Auth::user()->company_id)->where('asientos_header_id', $asientosHeader->id)->delete();
                         $cuotaPago = $movimientos->creditFolderDetails;
                         if (!$cuotaPago) {
 
@@ -718,6 +717,7 @@ class AsientosHeader extends Model
                             ];
                         }
 
+                        AsientosDetalle::where('company_id', Auth::user()->company_id)->where('asientos_header_id', $asientosHeader->id)->delete();
                         if (isset($prestamo->tipo_pago) && $prestamo->tipo_pago == "MENSUAL") {
                             $diasPrestamos = $prestamo->cuotas_pagar * 30;
                             $valorPagoContable = 0;

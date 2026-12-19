@@ -67,6 +67,11 @@
                     <strong class="text-danger">Diferencia $ {{ number_format($diferencia / 100, 2) }}</strong>
                 @endif
                 <div class="d-flex gap-1 ms-auto" role="group" aria-label="Acciones del asiento {{ $a->id }}">
+                    @if (!$a->manual && $a->pendiente_contable && $a->detalles->isEmpty() && strpos($a->descripcion, 'credit_folder_details_id') !== false)
+                        <button type="button" class="btn btn-warning btn-sm" wire:click="revisarDebito({{ $a->id }})" wire:loading.attr="disabled">
+                            <i class="fas fa-search me-1" aria-hidden="true"></i>Revisar débito
+                        </button>
+                    @endif
                     <button class="btn btn-default btn-sm" type="button" wire:click="abrirModal({{ $a->id }})"
                             data-bs-toggle="modal" data-bs-target="#modalGeneral" title="Agregar forma de pago" aria-label="Agregar forma de pago">FP</button>
                     <button class="btn btn-default btn-sm" type="button" wire:click="abrirModal({{ $a->id }})"
@@ -297,6 +302,23 @@
                 Livewire.emit('concepto_id', e.target.value);
             });*/
         });
+    });
+
+    window.addEventListener('confirmarRegularizacion', async function (event) {
+        const { id, texto, firma } = event.detail;
+        const respuesta = await Swal.fire({
+            title: 'Regularizar asiento #' + id,
+            text: texto,
+            icon: 'warning',
+            showCancelButton: true,
+            focusCancel: true,
+            confirmButtonText: 'Regularizar asiento',
+            cancelButtonText: 'Cancelar'
+        });
+        if (respuesta.isConfirmed || respuesta.value === true) {
+            Livewire.find(document.getElementById('modalGeneral').closest('[wire\\:id]').getAttribute('wire:id'))
+                .call('revisarDebito', id, firma);
+        }
     });
 
     window.addEventListener('notificarEliminar', function(event) {

@@ -59,6 +59,92 @@ class AsientoDebitoAutomaticoTest extends TestCase
         });
     }
 
+    private function prepararHistorico()
+    {
+        DB::statement('ALTER TABLE customer_movimientos ADD COLUMN user_created_id integer');
+        DB::statement('ALTER TABLE credit_folder_details ADD COLUMN user_pay_id integer');
+        DB::statement('ALTER TABLE credit_folder_details ADD COLUMN date_pay');
+        DB::statement('ALTER TABLE credit_folder_details ADD COLUMN hour_pay');
+        DB::table('customer_movimientos')->update(['user_created_id'=>1]);
+        DB::table('credit_folder_details')->update(['user_pay_id'=>1,'date_pay'=>'2026-12-19','hour_pay'=>'11:33:18']);
+        DB::table('customer_movimientos')->where('id',2)->update(['credit_folder_details_id'=>null,'credit_folder_header_id'=>null]);
+        DB::statement("INSERT INTO asientos_header (id,company_id,manual,status,customer_movimiento_id,descripcion)
+            VALUES (1294,1,0,1,1,'ASIENTO AUTOMATICO'),(1295,1,0,1,2,'[PENDIENTE CONTABLE] Falta credit_folder_details_id')");
+        DB::statement('INSERT INTO asientos_detalle (company_id,asientos_header_id,valor,debe_haber,status) VALUES (1,1294,181.24,1,1)');
+    }
+
+    public function test_regulariza_sin_cobrar_y_conserva_el_asiento_anterior_inactivo()
+    {
+        $this->prepararHistorico();
+        $vista = \App\Services\RegularizarDebitoAutomatico::revisar(1295);
+        $this->assertNull(CustomerMovimiento::find(2)->credit_folder_details_id);
+        $this->assertEquals(0, AsientosHeader::find(1295)->detalles()->count());
+        $resultado = \App\Services\RegularizarDebitoAutomatico::revisar(1295, $vista['firma']);
+        $this->assertSame('200', $resultado['code']);
+        $this->assertEquals(2, CustomerMovimiento::count());
+        $this->assertEquals(1, CustomerMovimiento::find(2)->credit_folder_details_id);
+        $this->assertEquals(1, CustomerMovimiento::find(2)->credit_folder_header_id);
+        $this->assertEquals(0, AsientosHeader::find(1294)->status);
+        $this->assertEquals(0, AsientosHeader::find(1294)->detalles()->first()->status);
+        $this->assertEquals(4, AsientosHeader::find(1295)->detalles()->count());
+        $this->assertTrue(AsientosHeader::estaCuadrado(1295));
+        $this->expectException(\DomainException::class);
+        \App\Services\RegularizarDebitoAutomatico::revisar(1295, $vista['firma']);
+    }
+
+    public function test_bloquea_otro_movimiento_de_la_cuota_entre_revision_y_confirmacion()
+    {
+        $this->prepararHistorico();
+        $vista = \App\Services\RegularizarDebitoAutomatico::revisar(1295);
+        DB::table('customer_movimientos')->insert(['id'=>1794,'company_id'=>1,'credit_folder_details_id'=>1,'status'=>1]);
+        try {
+            \App\Services\RegularizarDebitoAutomatico::revisar(1295, $vista['firma']);
+            $this->fail('Debía bloquear la duplicación');
+        } catch (\DomainException $e) {
+            $this->assertStringContainsString('1794', $e->getMessage());
+        }
+        $this->assertNull(CustomerMovimiento::find(2)->credit_folder_details_id);
+        $this->assertEquals(1, AsientosHeader::find(1294)->status);
+        $this->assertEquals(0, AsientosHeader::find(1295)->detalles()->count());
+    }
+
+    public function test_fallo_de_regularizacion_restaurara_los_dos_asientos_y_el_pago()
+    {
+        $this->prepararHistorico();
+        $vista = \App\Services\RegularizarDebitoAutomatico::revisar(1295);
+        DB::statement("CREATE TRIGGER fallo BEFORE INSERT ON asientos_detalle WHEN NEW.debe_haber=0
+            BEGIN SELECT RAISE(ABORT, 'fallo de prueba'); END");
+        try {
+            \App\Services\RegularizarDebitoAutomatico::revisar(1295, $vista['firma']);
+            $this->fail('Se esperaba el fallo al registrar el Haber');
+        } catch (\Illuminate\Database\QueryException $error) {
+            $this->assertStringContainsString('fallo de prueba', $error->getMessage());
+        }
+        $this->assertEquals(1, AsientosHeader::find(1294)->status);
+        $this->assertEquals(1, AsientosHeader::find(1294)->detalles()->first()->status);
+        $this->assertEquals(2, AsientosHeader::find(1295)->customer_movimiento_id);
+        $this->assertTrue(AsientosHeader::find(1295)->pendiente_contable);
+        $this->assertEquals(0, AsientosHeader::find(1295)->detalles()->count());
+        $this->assertNull(CustomerMovimiento::find(2)->credit_folder_details_id);
+    }
+
+    public function test_no_sustituye_el_asiento_manual_ni_confirma_una_vista_desactualizada()
+    {
+        $this->prepararHistorico();
+        $vista = \App\Services\RegularizarDebitoAutomatico::revisar(1295);
+        DB::table('asientos_detalle')->update(['valor'=>180]);
+        try {
+            \App\Services\RegularizarDebitoAutomatico::revisar(1295, $vista['firma']);
+            $this->fail('La confirmación ya no corresponde al detalle actual');
+        } catch (\DomainException $error) {
+            $this->assertStringContainsString('cambiaron', $error->getMessage());
+        }
+        DB::table('asientos_header')->where('id',1294)->update(['manual'=>1]);
+        $this->expectException(\DomainException::class);
+        $this->expectExceptionMessage('manual');
+        \App\Services\RegularizarDebitoAutomatico::revisar(1295);
+    }
+
     public function test_un_asiento_desde_ambos_movimientos()
     {
         foreach ([1,2] as $id) {
