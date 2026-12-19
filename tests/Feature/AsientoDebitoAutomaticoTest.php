@@ -149,8 +149,45 @@ class AsientoDebitoAutomaticoTest extends TestCase
         \App\Services\RegularizarDebitoAutomatico::revisar(1295);
     }
 
+    private function configurarHaberRepetido()
+    {
+        DB::table('config_plan_detalle')->where('id',6)->delete();
+        foreach ([2,3,4,5] as $cuenta) {
+            DB::table('config_plan_detalle')->insert([
+                'company_id'=>1, 'config_plan_header_id'=>1, 'plan_cuentas_id'=>$cuenta,
+                'debe_haber'=>0, 'campo_foraneo'=>'valor_movimiento', 'status'=>1,
+            ]);
+        }
+    }
+
+    public function test_con_desglose_repetido_solo_pca_abona_capital_e_intereses()
+    {
+        $this->configurarHaberRepetido();
+        DB::table('plan_cuentas')->where('id',6)->update(['codigo'=>'9.8.7']);
+        foreach ([1,2] as $origen) {
+            $r = AsientosHeader::recalcularAsientos($origen);
+            $this->assertSame('200', $r['code'], $r['msg']);
+            $this->assertEquals(2, AsientosHeader::count());
+            $this->assertEquals([1=>181.24,6=>181.24], AsientosHeader::find($r['egreso_id'])->detalles->pluck('valor','plan_cuentas_id')->all());
+            $this->assertEquals([6=>181.24,2=>150,4=>29.24,5=>2], AsientosHeader::find($r['ingreso_id'])->detalles->pluck('valor','plan_cuentas_id')->all());
+        }
+    }
+
+    public function test_desglose_repetido_no_adivina_entre_dos_cuentas_o_una_plantilla_incompleta()
+    {
+        $this->configurarHaberRepetido();
+        DB::statement("INSERT INTO plan_cuentas VALUES (10,1,'9.9',null,null,null,1)");
+        DB::statement("INSERT INTO config_plan_detalle VALUES (20,1,2,10,1,'valor_movimiento',null,1)");
+        $this->assertSame('204', AsientosHeader::recalcularAsientos(1)['code']);
+        DB::table('config_plan_detalle')->where('id',20)->delete();
+        DB::table('config_plan_detalle')->where('config_plan_header_id',1)->where('plan_cuentas_id',4)->delete();
+        $this->assertSame('204', AsientosHeader::recalcularAsientos(1)['code']);
+        $this->assertEquals(0, AsientosHeader::count());
+    }
+
     public function test_reproduce_la_cuota_13_con_diferencia_solo_en_el_ingreso()
     {
+        $this->configurarHaberRepetido();
         DB::table('credit_folder_details')->update(['numero_cuota'=>13,'capital_amortizado'=>146.21,
             'interes_periodo'=>18.54,'interes_mora'=>16.48]);
         DB::table('credit_folder_headers')->update(['cuotas_pagar'=>24]);

@@ -119,9 +119,10 @@ class AsientoDebitoAutomatico
         TipoAhorros::where('company_id', $empresa)->findOrFail($cuenta->tipo_ahorros_id);
         $config = self::plantilla($empresa, $dea->type_transaction_id);
         $pago = self::plantilla($empresa, $pca->type_transaction_id);
-        $puente = self::contrapartida($config, $pago);
+        $desglose = self::cuentas($pago, false);
+        $puente = self::contrapartida($config, $pago, $desglose);
         [$lineas, $haberCentavos] = self::distribuir($cuota, $credito->cuotas_pagar * 30,
-            self::cuentas($config, true), self::cuentas($pago, false));
+            self::cuentas($config, true), $desglose);
         if (in_array($puente->id, array_column($lineas, 'plan_cuentas_id'))) {
             throw new \DomainException('La contrapartida debe ser distinta de las cuentas de ahorro y del desglose del crédito.');
         }
@@ -137,20 +138,29 @@ class AsientoDebitoAutomatico
         ];
     }
 
-    private static function contrapartida($dea, $pca)
+    private static function contrapartida($dea, $pca, $desglose)
     {
-        // Las dos plantillas deben referenciar la misma cuenta para el importe completo.
-        $haber = self::cuentas($dea, false)->where('campo_foraneo', 'valor_movimiento')->groupBy('id');
-        $debe = self::cuentas($pca, true)->where('campo_foraneo', 'valor_movimiento')->groupBy('id');
-        $comunes = $haber->keys()->intersect($debe->keys());
-        if ($comunes->isEmpty()) {
-            throw new \DomainException('En /configuracion-cuenta, asigna la misma cuenta activa sin banco al Haber de DEA y al Debe de PCA con origen valor_movimiento.');
+        $haber = self::cuentas($dea, false);
+        $debe = self::cuentas($pca, true)->where('campo_foraneo', 'valor_movimiento');
+        $comunes = $haber->where('campo_foraneo', 'valor_movimiento')->whereIn('id', $debe->pluck('id'));
+        if ($comunes->count() === 1 && $debe->where('id', $comunes->first()->id)->count() === 1) {
+            return $comunes->first();
         }
-        $id = $comunes->first();
-        if ($comunes->count() !== 1 || $haber->get($id)->count() !== 1 || $debe->get($id)->count() !== 1) {
-            throw new \DomainException('En /configuracion-cuenta, deja una única contrapartida común sin repetir en el Haber de DEA y el Debe de PCA.');
+
+        // En plantillas antiguas, DEA repite el desglose de PCA. Contabilizarlo
+        // solo en el ingreso y compensar el egreso con la misma cuenta del Debe.
+        $componentes = $desglose->where('campo_foraneo', 'credit_folder_details_id')
+            ->filter(function ($linea) { return !empty($linea->campo); })->pluck('id');
+        $repiteDesglose = $haber->isNotEmpty()
+            && $haber->pluck('id')->duplicates()->isEmpty()
+            && $haber->pluck('id')->diff($componentes)->isEmpty()
+            && $componentes->diff($haber->pluck('id'))->isEmpty();
+        if ($comunes->isEmpty() && $repiteDesglose && $debe->count() === 1
+            && !$componentes->contains($debe->first()->id)) {
+            return $debe->first();
         }
-        return $haber->get($id)->first();
+
+        throw new \DomainException('Revisa /configuracion-cuenta. No se pudo identificar una contrapartida única para DEA y PCA. Verifica las cuentas activas sin banco con origen valor_movimiento.');
     }
 
     private static function plantilla($empresa, $tipo)
