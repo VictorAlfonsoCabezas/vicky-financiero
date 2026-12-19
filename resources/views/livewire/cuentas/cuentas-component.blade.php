@@ -113,6 +113,20 @@
                             <i style="font-size:20px;" class="fa fa-fw fa-sitemap"></i>
                         </a>
                     </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2 my-2">
+                        @if ($ultimoDebito)
+                            <button type="button" class="btn btn-sm btn-outline-primary text-start"
+                                    wire:click="cuentaSeleccionada({{ $ultimoDebito->customer_tipo_ahorro_id }})" wire:loading.attr="disabled">
+                                <i class="fas fa-receipt me-1" aria-hidden="true"></i>
+                                Último débito automático · DEA {{ $ultimoDebito->code }} · ${{ number_format($ultimoDebito->valor_movimiento, 2) }}
+                                · {{ $ultimoDebito->date_created }} · Cuenta {{ $cuentas->find($ultimoDebito->customer_tipo_ahorro_id)->codigo }}
+                                · Ver movimientos
+                            </button>
+                        @endif
+                        <button type="button" class="btn btn-sm btn-light ms-auto" wire:click="$refresh" wire:loading.attr="disabled">
+                            <i class="fas fa-sync-alt me-1" aria-hidden="true"></i>Actualizar movimientos
+                        </button>
+                    </div>
                     <div class="savings-accounts">
                         <button type="button" wire:click="abrirModalTipo" class="savings-add" data-bs-toggle="modal" data-bs-target="#modalGeneral"><i class="fa fa-plus mb-2"></i><span>Abrir cuenta</span></button>
                         @foreach ($cuentas as $cue)
@@ -182,7 +196,7 @@
                     @endif
 
                     @if ($this->cuenta_selec > 0)
-                    <div class="table-responsive savings-movements">
+                    <div class="table-responsive savings-movements" wire:key="tabla-cuenta-{{ $cuenta_selec }}">
                         <table class="table table-hover align-middle">
                             <thead>
                                 <tr>
@@ -210,6 +224,9 @@
                                     </td>
                                     <td>
                                         <small>{{ $det->comprobante }}</small>
+                                        @if ($det->name_corto === 'DEA')
+                                            <span class="d-block text-nowrap fw-bold">DEA {{ $det->code }}</span>
+                                        @endif
                                     </td>
                                     <td style="width: 280px;">
                                         <small>{{ $det->observation }}</small>
