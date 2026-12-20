@@ -232,18 +232,18 @@ class AsientosComponent extends Component
                 $header = new AsientosHeader();
                 $header->company_id = Auth::user()->company_id;
                 $color = 'success';
-                $mensaje = 'Se crea correctamete el Asiento Manual';
+                $mensaje = 'Asiento manual creado correctamente.';
                 $data = [
-                    'titulo' => '<i class="fa fa-exclamation-circle" aria-hidden="true"></i> Advertencia',
+                    'titulo' => 'Asiento guardado',
                     'color' => $color,
                     'mensaje' => $mensaje
                 ];
             } else {
                 $header = AsientosHeader::where('company_id', Auth::user()->company_id)->findOrFail($this->id_seleccionado);
-                $color = 'warning';
-                $mensaje = 'Se modificó correctamete el Asiento Manual';
+                $color = 'success';
+                $mensaje = 'Asiento manual actualizado correctamente.';
                 $data = [
-                    'titulo' => '<i class="fa fa-exclamation-circle" aria-hidden="true"></i> Advertencia',
+                    'titulo' => 'Asiento guardado',
                     'color' => $color,
                     'mensaje' => $mensaje
                 ];
@@ -274,7 +274,7 @@ class AsientosComponent extends Component
             $header->fecha_creacion = date('Y-m-d H:i:s');
             $header->user_created = Auth::user()->id;
             $header->concepto_id = $this->concepto_id;
-            $header->descripcion = $this->descripcion;
+            $header->descripcion = AsientosHeader::descripcionManual($this->descripcion);
             $header->status = true;
             $header->save();
 
@@ -297,10 +297,8 @@ class AsientosComponent extends Component
 
             if (!AsientosHeader::estaCuadrado($header->id)) {
                 AsientosHeader::advertirDescuadre($header);
-            } elseif (strpos($header->descripcion, '[PENDIENTE CONTABLE] Gastos administrativos pendientes de asignar al Haber:') === 0
-                || strpos($header->descripcion, '[PENDIENTE CONTABLE] DEA pendiente:') === 0) {
-                $header->descripcion = explode(' | ', $header->descripcion, 2)[1] ?? $header->descripcion;
-                $header->saveOrFail();
+                $this->dispatchBrowserEvent('closeModal');
+                return;
             }
 
             $this->dispatchBrowserEvent('alerta', $data);

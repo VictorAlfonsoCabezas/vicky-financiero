@@ -1266,7 +1266,17 @@ class AsientosHeader extends Model
 
     public function getPendienteContableAttribute()
     {
-        return strpos((string) $this->descripcion, '[PENDIENTE CONTABLE] ') === 0;
+        return (!$this->manual || $this->detalle_borrador)
+            && strpos((string) $this->descripcion, '[PENDIENTE CONTABLE] ') === 0;
+    }
+
+    public static function descripcionManual($descripcion)
+    {
+        if (strpos((string) $descripcion, '[PENDIENTE CONTABLE] ') !== 0) {
+            return $descripcion;
+        }
+
+        return explode(' | ', $descripcion, 2)[1] ?? substr($descripcion, strlen('[PENDIENTE CONTABLE] '));
     }
 
     private static function tieneCuentasInvalidas($detalles)

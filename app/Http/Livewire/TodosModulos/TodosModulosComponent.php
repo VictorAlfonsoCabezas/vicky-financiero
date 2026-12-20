@@ -288,7 +288,7 @@ class TodosModulosComponent extends Component
             $header->fecha_creacion = date('Y-m-d H:i:s');
             $header->user_created = Auth::user()->id;
             $header->concepto_id = $this->concepto_id;
-            $header->descripcion = $this->descripcion;
+            $header->descripcion = AsientosHeader::descripcionManual($this->descripcion);
             $header->customer_movimiento_id = $this->movimiento_manual_id;
             $header->gasto_id = $movimiento->gastos_id ?? null;
             $header->status = true;
@@ -384,7 +384,7 @@ class TodosModulosComponent extends Component
             'customer_movimientos.type_transaction_name',
             'customer_movimientos.valor_movimiento',
             'asientos_header.id as asiento_header_id',
-            'asientos_header.descripcion as asiento_descripcion',
+            DB::raw('CASE WHEN asientos_header.manual = 1 AND asientos_header.detalle_borrador IS NULL THEN NULL ELSE asientos_header.descripcion END as asiento_descripcion'),
             DB::raw($sumDebe . ' as suma_debe'),
             DB::raw($sumHaber . ' as suma_haber'),
             DB::raw("CASE WHEN asientos_header.adicional_ahorro = 1 THEN 'ADICIONAL' ELSE 'MODULO' END as origen"),
@@ -411,7 +411,7 @@ class TodosModulosComponent extends Component
             DB::raw("'Asiento general' as type_transaction_name"),
             DB::raw($sumDebe . ' as valor_movimiento'),
             'asientos_header.id as asiento_header_id',
-            'asientos_header.descripcion as asiento_descripcion',
+            DB::raw('CASE WHEN asientos_header.manual = 1 AND asientos_header.detalle_borrador IS NULL THEN NULL ELSE asientos_header.descripcion END as asiento_descripcion'),
             DB::raw($sumDebe . ' as suma_debe'),
             DB::raw($sumHaber . ' as suma_haber'),
             DB::raw("'GENERAL' as origen"),
