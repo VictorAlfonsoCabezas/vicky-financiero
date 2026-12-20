@@ -26,6 +26,9 @@ class TodosModulosConsultaTest extends TestCase
                 $table->timestamps();
             });
         }
+        Schema::table('asientos_header', function (Blueprint $table) {
+            $table->text('detalle_borrador')->nullable();
+        });
         $user = new User;
         $user->id = 1;
         $user->company_id = 10;

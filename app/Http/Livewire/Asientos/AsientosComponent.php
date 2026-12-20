@@ -227,6 +227,15 @@ class AsientosComponent extends Component
         }
 
 
+        if (app(\App\Services\CierreContable::class)->periodos()
+            ->where('inicio', '<=', Carbon::parse($this->fecha)->toDateString())
+            ->where('fin', '>=', Carbon::parse($this->fecha)->toDateString())->exists()) {
+            $this->dispatchBrowserEvent('alertaGrande', [
+                'titulo' => 'Período cerrado', 'color' => 'warning',
+                'mensaje' => 'Selecciona una fecha de un período abierto.',
+            ]);
+            return;
+        }
         DB::transaction(function () {
             if ($this->id_seleccionado == 0) {
                 $header = new AsientosHeader();
@@ -388,8 +397,11 @@ class AsientosComponent extends Component
 
     public function elminarAsiento($id)
     {
-        AsientosDetalle::where('company_id', Auth::user()->company_id)->where('asientos_header_id', $id)->delete();
-        AsientosHeader::find($id)->delete();
+        DB::transaction(function () use ($id) {
+            $header = AsientosHeader::where('company_id', Auth::user()->company_id)->findOrFail($id);
+            AsientosDetalle::where('company_id', Auth::user()->company_id)->where('asientos_header_id', $id)->delete();
+            $header->delete();
+        });
         $color = 'danger';
         $mensaje = 'Se elimino correctamente, el Asiento Contable';
         $data = [
@@ -431,6 +443,7 @@ class AsientosComponent extends Component
     {
         $asientosHeader = AsientosHeader::select(
             'asientos_header.*',
+            DB::raw('EXISTS(SELECT 1 FROM periodos_contables pc LEFT JOIN reversiones_contables r ON r.periodo_id = pc.id WHERE r.periodo_id IS NULL AND pc.company_id = asientos_header.company_id AND DATE(asientos_header.fecha_contable) BETWEEN pc.inicio AND pc.fin) as cerrado'),
             DB::raw("(SELECT COALESCE(SUM(valor), 0) FROM asientos_detalle WHERE asientos_detalle.asientos_header_id = asientos_header.id AND asientos_detalle.debe_haber = true AND asientos_detalle.status = true) as suma_debe"),
             DB::raw("(SELECT COALESCE(SUM(valor), 0) FROM asientos_detalle WHERE asientos_detalle.asientos_header_id = asientos_header.id AND asientos_detalle.debe_haber = false AND asientos_detalle.status = true) as suma_haber")
         )

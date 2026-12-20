@@ -19,6 +19,10 @@ class BalanceGeneralDetalleTest extends TestCase
             'database.connections.balance_test' => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => ''],
         ]);
 
+        require_once base_path('database/migrations/2026_12_20_120000_create_periodos_contables.php');
+        (new \CreatePeriodosContables)->crearArchivo();
+        require_once base_path('database/migrations/2026_12_20_160000_versionar_cierres_contables.php');
+        (new \VersionarCierresContables)->crearHistorial();
         Schema::create('plan_cuentas', function (Blueprint $table) {
             $table->increments('id');
             $table->integer('company_id');
@@ -37,12 +41,15 @@ class BalanceGeneralDetalleTest extends TestCase
             $table->increments('id');
             $table->integer('company_id');
             $table->dateTime('fecha_contable');
+            $table->boolean('status')->default(true);
             $table->string('descripcion');
             $table->integer('concepto_id')->default(1);
         });
         Schema::create('asientos_detalle', function (Blueprint $table) {
             $table->increments('id');
             $table->integer('asientos_header_id');
+            $table->integer('company_id')->default(10);
+            $table->boolean('status')->default(true);
             $table->integer('plan_cuentas_id');
             $table->boolean('debe_haber');
             $table->decimal('valor', 12, 2);

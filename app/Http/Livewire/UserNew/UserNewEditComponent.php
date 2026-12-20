@@ -23,6 +23,8 @@ class UserNewEditComponent extends Component
     public $admin;
     public $permiso_caja_valor;
     public $permiso_credito_aprobar;
+    public $permiso_cierre_contable;
+    public $permiso_reabrir_periodo;
     public $reversar_cajas;
     public $reversar_movimientos;
     public $cierre_caja;
@@ -96,7 +98,8 @@ class UserNewEditComponent extends Component
 
     public function cambiaAdmin()
     {
-        $user = User::find($this->id_selected);
+        abort_unless(auth()->user()->admin, 403);
+        $user = User::where('company_id', auth()->user()->company_id)->findOrFail($this->id_selected);
         $user->admin = !$user->admin;
         $user->save();
     }
@@ -106,6 +109,24 @@ class UserNewEditComponent extends Component
         $user = User::find($this->id_selected);
         $user->permiso_caja_valor = !$user->permiso_caja_valor;
         $user->save();
+    }
+
+    public function cambiarPermisoReapertura()
+    {
+        abort_unless(auth()->user()->admin, 403);
+        $user = User::where('company_id', auth()->user()->company_id)->findOrFail($this->id_selected);
+        $user->permiso_reabrir_periodo = !$user->permiso_reabrir_periodo;
+        $user->saveOrFail();
+        $this->permiso_reabrir_periodo = $user->permiso_reabrir_periodo;
+    }
+
+    public function cambiarPermisoCierre()
+    {
+        abort_unless(auth()->user()->admin, 403);
+        $user = User::where('company_id', auth()->user()->company_id)->findOrFail($this->id_selected);
+        $user->permiso_cierre_contable = !$user->permiso_cierre_contable;
+        $user->saveOrFail();
+        $this->permiso_cierre_contable = $user->permiso_cierre_contable;
     }
 
     public function cambiaPermisoCreditoAprobar()
@@ -174,6 +195,8 @@ class UserNewEditComponent extends Component
             $this->admin = $user->admin;
             $this->permiso_caja_valor = $user->permiso_caja_valor;
             $this->permiso_credito_aprobar = $user->permiso_credito_aprobar;
+            $this->permiso_cierre_contable = $user->permiso_cierre_contable;
+            $this->permiso_reabrir_periodo = $user->permiso_reabrir_periodo;
             $this->reversar_cajas = $user->reversar_cajas;
             $this->reversar_movimientos = $user->reversar_movimientos;
             $this->cierre_caja = $user->cierre_caja;

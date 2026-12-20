@@ -215,6 +215,20 @@
     @include('layouts.customer-search')
     <script src="{{ asset('js/customer-search.js') }}"></script>
     @livewireScripts
+    <script>
+        document.addEventListener('livewire:load', function () {
+            Livewire.onError(function (status, response) {
+                if (status !== 409 || !response.headers.get('X-Periodo-Cerrado')) return;
+                const mensaje = 'Período contable cerrado. Registra el ajuste en un período abierto.';
+                if (window.Swal) {
+                    Swal.fire({icon: 'warning', title: 'Período cerrado', text: mensaje});
+                } else {
+                    window.alert(mensaje);
+                }
+                return false;
+            });
+        });
+    </script>
     @yield('scripts')
     @stack('scripts')
     <!-- ================== END core-js ================== -->

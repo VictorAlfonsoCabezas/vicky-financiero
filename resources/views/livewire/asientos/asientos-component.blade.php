@@ -69,6 +69,9 @@
                     <strong class="text-danger">Diferencia $ {{ number_format($diferencia / 100, 2) }}</strong>
                 @endif
                 <div class="d-flex gap-1 ms-auto" role="group" aria-label="Acciones del asiento {{ $a->id }}">
+                    @if ($a->cerrado)
+                        <span class="badge bg-secondary align-self-center"><i class="fa fa-lock"></i> Período cerrado</span>
+                    @else
                     @if (!$a->manual && $a->pendiente_contable && $a->detalles->isEmpty() && strpos($a->descripcion, 'credit_folder_details_id') !== false)
                         <button type="button" class="btn btn-warning btn-sm" wire:click="revisarDebito({{ $a->id }})" wire:loading.attr="disabled">
                             <i class="fas fa-search me-1" aria-hidden="true"></i>Revisar débito
@@ -78,9 +81,10 @@
                             data-bs-toggle="modal" data-bs-target="#modalGeneral" title="Agregar forma de pago" aria-label="Agregar forma de pago">FP</button>
                     <button class="btn btn-default btn-sm" type="button" wire:click="abrirModal({{ $a->id }})"
                             data-bs-toggle="modal" data-bs-target="#modalGeneral" title="Editar asiento" aria-label="Editar asiento"><i class="fas fa-edit"></i></button>
-                    <a class="btn btn-default btn-sm" href="{{ url('asientos/comprobante/'.$a->id) }}" title="Imprimir comprobante" aria-label="Imprimir comprobante"><i class="fas fa-print"></i></a>
                     <button type="button" class="btn btn-outline-danger btn-sm ms-1" wire:click="confirmarElminarAsiento({{ $a->id }})"
                             title="Eliminar asiento" aria-label="Eliminar asiento"><i class="fas fa-trash"></i></button>
+                    @endif
+                    <a class="btn btn-default btn-sm" href="{{ url('asientos/comprobante/'.$a->id) }}" title="Imprimir comprobante" aria-label="Imprimir comprobante"><i class="fas fa-print"></i></a>
                 </div>
             </header>
             <div class="px-3 py-2">

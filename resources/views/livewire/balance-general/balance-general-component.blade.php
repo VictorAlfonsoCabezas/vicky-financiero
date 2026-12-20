@@ -10,12 +10,16 @@
                 <span wire:loading.remove wire:target="generarPdf">Descargar PDF</span>
                 <span wire:loading wire:target="generarPdf">Generando PDF...</span>
             </button>
-            <button type="button" class="btn btn-outline-secondary" disabled title="Cierre contable pendiente de implementación">
-                <i class="fa fa-lock me-1" aria-hidden="true"></i> Cierre contable <span class="badge bg-secondary ms-1">Pendiente</span>
-            </button>
+            <a class="btn btn-outline-secondary" href="{{ url('/cierres-contables') }}">Historial de cierres</a>
+            @if (auth()->user()->admin || auth()->user()->permiso_cierre_contable)
+                <button type="button" id="abrir-cierre" class="btn btn-primary" wire:click="abrirCierre" wire:loading.attr="disabled" aria-haspopup="dialog">
+                    <i class="fa fa-lock me-1"></i> Cerrar período
+                </button>
+            @endif
         </div>
     </div>
 
+    @include('livewire.cierre-contable')
     <div class="panel panel-inverse mb-4">
         <div class="panel-heading">
             <h4 class="panel-title"><i class="fa fa-filter me-2" aria-hidden="true"></i> Filtros del reporte</h4>
@@ -72,11 +76,15 @@
                             </td>
                             <td class="text-end balance-money {{ (float) $plan->saldo < 0 ? 'text-danger' : '' }}">$ {{ number_format((float) $plan->saldo, 2, '.', ',') }}</td>
                             <td class="text-end text-nowrap">
+                                @if ($archivo)
+                                    Debe $ {{ number_format($plan->debe, 2) }} · Haber $ {{ number_format($plan->haber, 2) }}
+                                @else
                                 <button type="button" class="btn btn-sm btn-white" wire:click="abrirDetalleBalance({{ $plan->id }})"
                                     wire:loading.attr="disabled" wire:target="abrirDetalleBalance" aria-haspopup="dialog"
                                     aria-label="Ver detalle de {{ $plan->codigo }} {{ $plan->nombre }}">
                                     <i class="fa fa-list-alt me-1" aria-hidden="true"></i> Ver detalle
                                 </button>
+                                @endif
                             </td>
                         </tr>
                         @empty

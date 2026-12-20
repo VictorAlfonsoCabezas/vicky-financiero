@@ -16,6 +16,10 @@ class AsientoDebitoAutomaticoTest extends TestCase
         config(['database.default' => 'prueba_debito', 'database.connections.prueba_debito' => [
             'driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '',
         ]]);
+        require_once base_path('database/migrations/2026_12_20_120000_create_periodos_contables.php');
+        (new \CreatePeriodosContables)->crearArchivo();
+        require_once base_path('database/migrations/2026_12_20_160000_versionar_cierres_contables.php');
+        (new \VersionarCierresContables)->crearHistorial();
         $this->actingAs((new User)->forceFill(['id' => 1, 'company_id' => 1]));
         foreach ([
             'registro_formas_pagos' => 'company_id, letra_id, solicitado, status, customer_movimientos_id',
@@ -37,6 +41,8 @@ class AsientoDebitoAutomaticoTest extends TestCase
             $campos = preg_replace('/\b(\w+_id|status|debe_haber)\b(?=,|$)/', '$1 integer', $campos);
             DB::statement("CREATE TABLE $tabla (id integer primary key, $campos)");
         }
+        require_once base_path('database/migrations/2026_12_19_140000_add_detalle_borrador_to_asientos_header.php');
+        (new \AddDetalleBorradorToAsientosHeader())->up();
         DB::statement("INSERT INTO company VALUES (1,1,'2020-01-01')");
         DB::statement("INSERT INTO type_transactions VALUES (1,1,'DEA'),(2,1,'PCA')");
         DB::statement("INSERT INTO customer_tipo_ahorros VALUES (1,1,1,1)");
@@ -242,8 +248,6 @@ class AsientoDebitoAutomaticoTest extends TestCase
     }
     public function test_editar_borrador_no_publica_otro_pago()
     {
-        require_once base_path('database/migrations/2026_12_19_140000_add_detalle_borrador_to_asientos_header.php');
-        (new \AddDetalleBorradorToAsientosHeader())->up();
         AsientosHeader::recalcularAsientos(1);
         $dea = AsientosHeader::find(1);
         $dea->customer_movimiento_id = 1;

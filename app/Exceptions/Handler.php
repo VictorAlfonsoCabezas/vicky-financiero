@@ -47,6 +47,11 @@ class Handler extends ExceptionHandler
      */
     public function render($request, Throwable $e)
     {
+        if ($e instanceof \Illuminate\Database\QueryException && (string) $e->getCode() === '45000'
+            && strpos($e->getMessage(), 'Periodo contable cerrado.') !== false) {
+            $mensaje = 'Período contable cerrado. Registra el ajuste en un período abierto.';
+            return response($mensaje, 409, ['X-Periodo-Cerrado' => '1', 'Content-Type' => 'text/plain; charset=UTF-8']);
+        }
         if ($this->isHttpException($e)) {
             $code = $e->getStatusCode();
             if ($code == '404') {

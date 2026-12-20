@@ -181,6 +181,22 @@
                                     </div>
                                 </div>
 
+                                @if(auth()->user()->admin && $id_selected && !$admin)
+                                    <div class="col-12 col-lg-6">
+                                        <div class="info-box p-3">
+                                            <label><input type="checkbox" wire:click="cambiarPermisoCierre"
+                                                wire:loading.attr="disabled" {{ $permiso_cierre_contable ? 'checked' : '' }}>
+                                                Autorizar cierres contables</label>
+                                        </div>
+                                    </div>
+                                    <div class="col-12 col-lg-6">
+                                        <div class="info-box p-3">
+                                            <label><input type="checkbox" wire:click="cambiarPermisoReapertura"
+                                                wire:loading.attr="disabled" {{ $permiso_reabrir_periodo ? 'checked' : '' }}>
+                                                Autorizar reapertura de períodos contables</label>
+                                        </div>
+                                    </div>
+                                @endif
                                 <!-- Permiso Credito Aprobar -->
                                 <div class="col-12 col-lg-6">
                                     <div class="info-box">

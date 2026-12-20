@@ -10,12 +10,16 @@
                 <span wire:loading.remove wire:target="generarPdf">Descargar PDF</span>
                 <span wire:loading wire:target="generarPdf">Generando PDF...</span>
             </button>
-            <button type="button" class="btn btn-outline-secondary" wire:click="cierreFom" title="Consultar disponibilidad del cierre contable">
-                <i class="fa fa-lock me-1" aria-hidden="true"></i> Cierre contable <span class="badge bg-secondary ms-1">Pendiente</span>
-            </button>
+            <a class="btn btn-outline-secondary" href="{{ url('/cierres-contables') }}">Historial de cierres</a>
+            @if (auth()->user()->admin || auth()->user()->permiso_cierre_contable)
+                <button type="button" id="abrir-cierre" class="btn btn-primary" wire:click="abrirCierre" wire:loading.attr="disabled" aria-haspopup="dialog">
+                    <i class="fa fa-lock me-1"></i> Cerrar período
+                </button>
+            @endif
         </div>
     </div>
 
+    @include('livewire.cierre-contable')
     <div class="panel panel-inverse mb-4">
         <div class="panel-heading">
             <h4 class="panel-title"><i class="fa fa-filter me-2" aria-hidden="true"></i> Filtros del reporte</h4>

@@ -268,6 +268,10 @@ class AsientosDescuadradosTest extends TestCase
         config(['database.default' => 'asientos_test', 'database.connections.asientos_test' => [
             'driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '',
         ]]);
+        require_once base_path('database/migrations/2026_12_20_120000_create_periodos_contables.php');
+        (new \CreatePeriodosContables)->crearArchivo();
+        require_once base_path('database/migrations/2026_12_20_160000_versionar_cierres_contables.php');
+        (new \VersionarCierresContables)->crearHistorial();
         foreach ([\App\Models\OperacionesDescargoBovedas::class, \App\Models\RegistroFormasPago::class] as $clase) {
             $modelo = new $clase;
             Schema::create($modelo->getTable(), function (Blueprint $table) use ($modelo) {

@@ -363,6 +363,9 @@ Route::group(['middleware' => [Authenticate::class, CheckInactivity::class]], fu
 // BALANCE-GENERAL
 Route::group(['middleware' => [Authenticate::class, CheckInactivity::class]], function () {
     Route::resource('balance-general', 'BalanceGeneral\BalanceGeneralController')->only(['index']);
+    Route::get('cierres-contables', 'CierresContablesController@index');
+    Route::post('cierres-contables/{id}/reabrir', 'CierresContablesController@reabrir')->where('id', '[0-9]+');
+    Route::get('cierres-contables/{id}/{tipo}', 'CierresContablesController@descargar')->where('id', '[0-9]+');
 });
 
 // PROFORMA-HEADER
