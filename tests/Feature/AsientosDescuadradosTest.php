@@ -262,6 +262,23 @@ class AsientosDescuadradosTest extends TestCase
         $this->assertStringContainsString('Total de movimientos de la cuota: 125.00', $asiento->observacion);
     }
 
+    public function test_alterna_debe_y_haber_sin_perder_importe_ni_modificar_otra_fila()
+    {
+        $component = new \App\Http\Livewire\Asientos\AsientosComponent;
+        $otra = ['debe_haber' => false, 'debe' => '0.00', 'haber' => '75.20'];
+        $component->asientos = [
+            ['debe_haber' => true, 'debe' => '177.70', 'haber' => '0.00'],
+            $otra,
+        ];
+        foreach (['Haber', 'Debe', 'Debe', 'Haber', 'Haber', 'Debe'] as $lado) {
+            $component->actualizarDebHaber(0, $lado);
+            $this->assertSame($lado === 'Debe', $component->asientos[0]['debe_haber']);
+            $this->assertSame($lado === 'Debe' ? '177.70' : '0.00', $component->asientos[0]['debe']);
+            $this->assertSame($lado === 'Haber' ? '177.70' : '0.00', $component->asientos[0]['haber']);
+            $this->assertSame($otra, $component->asientos[1]);
+        }
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

@@ -255,7 +255,7 @@
                                             @php $activo = ($lado === 'Debe') === $ladoDebe; @endphp
                                             <button type="button" class="btn {{ $activo ? 'btn-primary' : 'btn-default' }}"
                                                     aria-pressed="{{ $activo ? 'true' : 'false' }}"
-                                                    @if (!$activo) wire:click="actualizarDebHaber({{ $key }})" title="Cambiar y reiniciar el importe" @endif>{{ $lado }}</button>
+                                                    wire:click="actualizarDebHaber({{ $key }}, '{{ $lado }}')">{{ $lado }}</button>
                                         @endforeach
                                     </div>
                                 </div>

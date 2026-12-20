@@ -60,8 +60,9 @@ class AsientosComponent extends Component
         // $this->emit('selectoresCargar');
     }
 
-    public function __construct()
+    public function __construct($id = null)
     {
+        parent::__construct($id);
         $this->fechaInicio = date('Y-01-01');
         $this->fechaFin = date('Y-m-d');
         $this->fecha = date('Y-m-d H:i');
@@ -131,12 +132,16 @@ class AsientosComponent extends Component
         // $this->emit('selectoresCargar');
     }
 
-    public function actualizarDebHaber($key)
+    public function actualizarDebHaber($key, $lado)
     {
-        $this->asientos[$key]['debe'] = '0.00';
-        $this->asientos[$key]['haber'] = '0.00';
-        $this->asientos[$key]['debe_haber'] = !$this->asientos[$key]['debe_haber'];
-        // $this->emit('selectoresCargar');
+        if (!isset($this->asientos[$key]) || !in_array($lado, ['Debe', 'Haber'], true)) {
+            return;
+        }
+
+        $fila = $this->asientos[$key];
+        $importe = $fila['debe_haber'] ? $fila['debe'] : $fila['haber'];
+        $this->asientos[$key]['debe_haber'] = $lado === 'Debe';
+        $this->actualizarValores($key, $importe);
     }
 
     public function actualizarCentro($key, $valor)
