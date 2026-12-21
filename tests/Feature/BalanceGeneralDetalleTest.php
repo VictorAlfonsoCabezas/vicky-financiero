@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Livewire\ReportesResultados\ReportesResultadosComponent;
 use App\Http\Livewire\BalanceGeneral\BalanceGeneralComponent;
 use App\User;
 use Illuminate\Database\Schema\Blueprint;
@@ -12,7 +13,13 @@ use Tests\TestCase;
 
 class BalanceGeneralDetalleTest extends TestCase
 {
-    public function testElDetalleCuadraConElSaldoYPaginaSoloLosAsientosDeLaSubcuenta()
+    public function reportes()
+    {
+        return [[BalanceGeneralComponent::class, false], [ReportesResultadosComponent::class, true]];
+    }
+
+    /** @dataProvider reportes */
+    public function testElDetalleCuadraConElSaldoYPaginaSoloLosAsientosDeLaSubcuenta($clase, $resultados)
     {
         config([
             'database.default' => 'balance_test',
@@ -79,7 +86,13 @@ class BalanceGeneralDetalleTest extends TestCase
         $user->company_id = 10;
         $this->actingAs($user);
 
-        $component = Livewire::test(BalanceGeneralComponent::class)
+        if ($resultados) {
+            DB::table('plan_cuentas')->update(['estado_resultados' => true, 'nivel1' => 5]);
+            DB::table('asientos_detalle')->update(['debe_haber' => DB::raw('1 - debe_haber')]);
+        }
+
+        $component = Livewire::test($clase)
+            ->assertSee('Ver detalle')
             ->set('fechaInicio', '2024-01-01')
             ->set('fechaFin', '2024-01-31')
             ->call('abrirDetalleBalance', 1)
@@ -87,11 +100,11 @@ class BalanceGeneralDetalleTest extends TestCase
             ->assertSee('Movimientos directos');
 
         $detalle = $component->viewData('detalle');
-        $this->assertEquals(160, $detalle['totales']->debe);
-        $this->assertEquals(25, $detalle['totales']->haber);
+        $this->assertEquals($resultados ? 25 : 160, $detalle['totales']->debe);
+        $this->assertEquals($resultados ? 160 : 25, $detalle['totales']->haber);
         $this->assertEquals(135, $detalle['totales']->neto);
         $this->assertEquals($component->viewData('planCuentas')->first()->saldo, $detalle['totales']->neto);
-        $this->assertEquals(135, $detalle['subcuentas']->sum('neto'));
+        $this->assertEquals($resultados ? -135 : 135, $detalle['subcuentas']->sum('neto'));
 
         $component->call('seleccionarSubcuenta', 2)
             ->assertSee('Diario')

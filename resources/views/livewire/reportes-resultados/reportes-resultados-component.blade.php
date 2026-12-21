@@ -92,6 +92,7 @@
                             <th scope="col">Código</th>
                             <th scope="col">Cuenta</th>
                             <th scope="col" class="text-end">Saldo acumulado</th>
+                            <th scope="col" class="text-end">Acciones</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -109,10 +110,11 @@
                             <td class="text-end resultados-money {{ (float) $plan->saldo < 0 ? 'text-danger' : '' }}">
                                 $ {{ number_format((float) $plan->saldo, 2, '.', ',') }}
                             </td>
+                            @include('livewire.balance-general.accion-cuenta')
                         </tr>
                         @empty
                         <tr>
-                            <td colspan="3" class="text-center py-5"><i class="fa fa-search fa-2x text-muted mb-3 d-block" aria-hidden="true"></i>
+                            <td colspan="4" class="text-center py-5"><i class="fa fa-search fa-2x text-muted mb-3 d-block" aria-hidden="true"></i>
                                 <h5>No hay cuentas para estos filtros</h5>
                                 <p class="text-muted mb-0">Revisa el período o selecciona todas las cuentas.</p>
                             </td>
@@ -127,4 +129,5 @@
             </div>
         </div>
     </div>
+    @include('livewire.balance-general.detalle-cuenta')
 </div>

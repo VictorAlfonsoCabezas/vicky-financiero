@@ -9,7 +9,7 @@ use Livewire\WithPagination;
 
 class ReportesResultadosComponent extends Component
 {
-    use WithPagination, \App\Http\Livewire\ConCierreContable;
+    use WithPagination, \App\Http\Livewire\ConCierreContable, \App\Http\Livewire\ConDetalleCuenta;
 
     private const REPORTE = 'resultados';
 
@@ -33,7 +33,9 @@ class ReportesResultadosComponent extends Component
 
     public function updated($property)
     {
-        $this->actualizarPeriodo($property);
+        if ($this->actualizarPeriodo($property)) {
+            $this->cerrarDetalleBalance();
+        }
     }
 
     public function render()
@@ -43,8 +45,9 @@ class ReportesResultadosComponent extends Component
         $this->totalGastos = $datos->gastos;
         $this->resultadoPeriodo = $datos->resultado;
         $planCuentas = $this->paginarColeccion($filas);
+        $detalle = !$archivo && $this->cuentaDetalleId ? $this->detalleCuenta() : null;
         return view('livewire.reportes-resultados.reportes-resultados-component',
-            compact('planCuentas', 'archivo', 'bloqueado'));
+            compact('planCuentas', 'archivo', 'bloqueado', 'detalle'));
     }
 
     private function paginarColeccion($coleccion)

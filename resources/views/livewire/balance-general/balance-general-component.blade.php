@@ -75,17 +75,7 @@
                                 </div>
                             </td>
                             <td class="text-end balance-money {{ (float) $plan->saldo < 0 ? 'text-danger' : '' }}">$ {{ number_format((float) $plan->saldo, 2, '.', ',') }}</td>
-                            <td class="text-end text-nowrap">
-                                @if ($archivo)
-                                    Debe $ {{ number_format($plan->debe, 2) }} · Haber $ {{ number_format($plan->haber, 2) }}
-                                @else
-                                <button type="button" class="btn btn-sm btn-white" wire:click="abrirDetalleBalance({{ $plan->id }})"
-                                    wire:loading.attr="disabled" wire:target="abrirDetalleBalance" aria-haspopup="dialog"
-                                    aria-label="Ver detalle de {{ $plan->codigo }} {{ $plan->nombre }}">
-                                    <i class="fa fa-list-alt me-1" aria-hidden="true"></i> Ver detalle
-                                </button>
-                                @endif
-                            </td>
+                            @include('livewire.balance-general.accion-cuenta')
                         </tr>
                         @empty
                         <tr>
