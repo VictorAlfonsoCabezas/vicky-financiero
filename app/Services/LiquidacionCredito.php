@@ -23,11 +23,13 @@ class LiquidacionCredito
     public static function calcular($credito, $cuotas, ?array $cotizacion = null, bool $incluirMora = true): array
     {
         $limite = $credito->cuotas_pagar <= 12 ? 6 : (int) ceil($credito->cuotas_pagar / 2);
+        $hoy = date('Y-m-d');
         $moraPorCuota = $cotizacion === null && $incluirMora ? self::moraPendientePorCuota($cuotas) : [];
         $detalle = [];
 
         foreach ($cuotas as $cuota) {
-            $interes = $cuota->numero_cuota <= $limite ? (float) $cuota->interes_periodo : 0;
+            $vencida = $cuota->date_vencimiento && $cuota->date_vencimiento < $hoy;
+            $interes = ($vencida || $cuota->numero_cuota <= $limite) ? (float) $cuota->interes_periodo : 0;
             $mora = $cotizacion[$cuota->id]['mora'] ?? $moraPorCuota[$cuota->id] ?? 0;
 
             $detalle[$cuota->id] = [
