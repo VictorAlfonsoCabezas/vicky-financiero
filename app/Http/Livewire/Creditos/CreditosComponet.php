@@ -132,6 +132,7 @@ class CreditosComponet extends Component
     public $verBotonlistaPrestamos = false;
     public $creditoIdnovacion = '';
     public $creditoIdnovacionDatos = '';
+    public $detalleNovacion = [];
     public $valorVencido = 0;
     public $valorCumplido = 0;
     public $valorCapitalAmortizado = 0;
@@ -1527,7 +1528,7 @@ class CreditosComponet extends Component
         $sumaInteresPeriodo = $detalle->sum('interes_periodo');
         $sumaInteresMora = $detalle->sum('interes_mora');
         $sumaFondoDesgravamen = $detalle->sum('fondo_desgravamen');
-        $this->valorVencido = number_format($sumaInteresPeriodo + $sumaInteresMora + $sumaFondoDesgravamen, 2);
+        $this->valorVencido = number_format($sumaInteresPeriodo + $sumaInteresMora + $sumaFondoDesgravamen, 2, '.', '');
         //amortizado
         $amortizado = CreditFolderDetail::where('company_id', Auth::user()->company_id)
             ->where('code_folder_header', $header->code)
@@ -1535,7 +1536,7 @@ class CreditosComponet extends Component
             ->where('status', 'PENDIENTE')
             ->get();
         $sumaAmortizado = $amortizado->sum('capital_amortizado');
-        $this->valorCapitalAmortizado = number_format($sumaAmortizado, 2);
+        $this->valorCapitalAmortizado = number_format($sumaAmortizado, 2, '.', '');
         //cumplido
         $cumplido = CreditFolderDetail::where('company_id', Auth::user()->company_id)
             ->where('code_folder_header', $header->code)
@@ -1545,7 +1546,14 @@ class CreditosComponet extends Component
         $sumaInteresPeriodoCumplido = $cumplido->sum('interes_periodo');
         $sumaInteresMoraCumplido = $cumplido->sum('interes_mora');
         $sumaFondoDesgravamenCumplido = $cumplido->sum('fondo_desgravamen');
-        $this->valorCumplido = number_format($sumaInteresPeriodoCumplido + $sumaInteresMoraCumplido + $sumaFondoDesgravamenCumplido, 2);
+        $this->valorCumplido = number_format($sumaInteresPeriodoCumplido + $sumaInteresMoraCumplido + $sumaFondoDesgravamenCumplido, 2, '.', '');
+        $this->detalleNovacion = [
+            'pendientes' => $amortizado->count(),
+            'cargos' => [
+                'Vencidas' => [$detalle->count(), $sumaInteresPeriodo, $sumaInteresMora, $sumaFondoDesgravamen],
+                'Vencen hoy' => [$cumplido->count(), $sumaInteresPeriodoCumplido, $sumaInteresMoraCumplido, $sumaFondoDesgravamenCumplido],
+            ],
+        ];
     }
 
     public function guardarNovacion()

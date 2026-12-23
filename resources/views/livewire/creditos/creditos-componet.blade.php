@@ -1040,55 +1040,88 @@
         </div>
     </div>
     {{-- MODAL NOVACION --}}
-    <div wire:ignore.self class="modal fade" id="modalGeneral3" style="display: none;" aria-hidden="true" data-bs-backdrop="static">
-        <div class="modal-dialog modal-lg">
+    <div wire:ignore.self class="modal fade" id="modalGeneral3" tabindex="-1" aria-labelledby="tituloNovacion" aria-hidden="true" data-bs-backdrop="static">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h4 class="modal-title"> GENERAR NOVACION DEL CREDITO {{$this->creditoIdnovacionDatos}}</h4>
+                    <h4 class="modal-title" id="tituloNovacion">Novación de crédito</h4>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
-                <form>
-                    <div class="modal-body">
-                        @if ($errors->any())
-                        <div class="callout callout-warning">
-                            <h5>Verifica estas observaciones.</h5>
-                            @foreach ($errors->all() as $error)
-                            <li>{{ $error }}</li>
-                            @endforeach
-                        </div>
-                        @endif
-                        <div class="row">
-                            <div class="row col-12">
-                                <div class="col-12 col-md-4">
-                                    <label class="small">Valores Vencidos</label>
-                                    <div class="input-group input-group-sm">
-                                        <input id="valorVencido" type="number" wire:model="valorVencido" class="form-control" placeholder="Valor Vencido">
-                                    </div>
+                <div class="modal-body">
+                    <div wire:loading wire:target="cargarDatosNovacion" role="status">Cargando detalle del crédito…</div>
+                    <div wire:loading.remove wire:target="cargarDatosNovacion">
+                        @php($creditoNova = collect($listaCreditos)->firstWhere('id', $creditoIdnovacion))
+                        @if ($creditoNova && $detalleNovacion)
+                            @if ($errors->any())
+                                <ul class="alert alert-warning ps-4">
+                                    @foreach ($errors->all() as $error)
+                                        <li>{{ $error }}</li>
+                                    @endforeach
+                                </ul>
+                            @endif
+                            <div class="border rounded p-3 mb-3">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center">
+                                    <strong>{{ $apellidos }} {{ $nombres }}</strong>
+                                    <span class="badge bg-primary">Crédito {{ $creditoIdnovacionDatos }}</span>
                                 </div>
-                                <div class="col-12 col-md-4">
-                                    <label class="small">Valores Cumplidos</label>
-                                    <div class="input-group input-group-sm">
-                                        <input id="valorCumplido" type="number" wire:model="valorCumplido" class="form-control" placeholder="valor cumplido">
-                                    </div>
+                                <div class="small text-muted mb-2">{{ $creditoNova->nombrePrestamo }} · {{ $creditoNova->tipo_pago }}</div>
+                                <div class="row">
+                                    <div class="col-6"><small>Monto solicitado</small><br><strong>$ {{ number_format($creditoNova->valor_solicitado, 2) }}</strong></div>
+                                    <div class="col-6"><small>Cuotas pendientes</small><br><strong>{{ $detalleNovacion['pendientes'] }} de {{ $creditoNova->cuotas_pagar }}</strong></div>
                                 </div>
-                                <div class="col-12 col-md-4">
-                                    <label class="small">Capital Amortizado</label>
-                                    <div class="input-group input-group-sm">
-                                        <input id="valorCapitalAmortizado" type="number" wire:model="valorCapitalAmortizado" class="form-control" placeholder="valor amortizado">
-                                    </div>
-                                </div>
-
                             </div>
-
-                        </div>
+                            <h5 class="h6">Cargos calculados por vencimiento</h5>
+                            <div class="table-responsive">
+                                <table class="table table-sm text-end text-nowrap small">
+                                    <thead class="table-light">
+                                        <tr><th class="text-start">Cuotas</th><th>Interés</th><th>Mora</th><th>Desgravamen</th><th>Total</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach ($detalleNovacion['cargos'] as $grupo => $cargos)
+                                            <tr>
+                                                <th class="text-start" scope="row">{{ $grupo }} ({{ $cargos[0] }})</th>
+                                                @foreach (array_slice($cargos, 1) as $cargo)
+                                                    <td>$ {{ number_format($cargo, 2) }}</td>
+                                                @endforeach
+                                                <td><strong>$ {{ number_format(array_sum(array_slice($cargos, 1)), 2) }}</strong></td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                            <h5 class="h6">Valores de la novación</h5>
+                            <div class="row g-2">
+                                @foreach (['valorVencido' => 'Valores vencidos', 'valorCumplido' => 'Valores cumplidos (hoy)', 'valorCapitalAmortizado' => 'Capital amortizado'] as $campo => $etiqueta)
+                                    <div class="col-md-4">
+                                        <label for="{{ $campo }}" class="small">{{ $etiqueta }}</label>
+                                        <div class="input-group">
+                                            <span class="input-group-text">$</span>
+                                            <input id="{{ $campo }}" type="number" step="0.01" wire:model="{{ $campo }}" class="form-control">
+                                        </div>
+                                    </div>
+                                @endforeach
+                            </div>
+                            <div class="row mx-0 mt-3 py-2 bg-light rounded" aria-live="polite">
+                                <div class="col-sm-6">
+                                    <small>A liquidar (vencidos + cumplidos)</small>
+                                    <div class="h5 mb-0">$ {{ number_format((float) $valorVencido + (float) $valorCumplido, 2) }}</div>
+                                </div>
+                                <div class="col-sm-6 mt-2 mt-sm-0">
+                                    <small>Capital a novar</small>
+                                    <div class="h5 text-success mb-0">$ {{ number_format((float) $valorCapitalAmortizado, 2) }}</div>
+                                </div>
+                            </div>
+                        @endif
                     </div>
-                    <div class="modal-footer justify-content-between">
-                        <button type="button" class="btn btn-default" data-bs-dismiss="modal">Cerrar</button>
-                        <a class="btn btn-success" data-bs-dismiss="modal" title="GENERAR" wire:click="guardarNovacion()">
-                            <i class="fas fa-save" style="color: white;"></i>
-                        </a>
-                    </div>
-                </form>
+                </div>
+                <div class="modal-footer justify-content-between">
+                    <button type="button" class="btn btn-default" data-bs-dismiss="modal">Cerrar</button>
+                    @if ($creditoNova && $detalleNovacion)
+                        <button type="button" class="btn btn-success" data-bs-dismiss="modal" wire:click="guardarNovacion()" wire:loading.attr="disabled">
+                            <i class="fas fa-save me-1"></i> Generar novación
+                        </button>
+                    @endif
+                </div>
             </div>
         </div>
     </div>
