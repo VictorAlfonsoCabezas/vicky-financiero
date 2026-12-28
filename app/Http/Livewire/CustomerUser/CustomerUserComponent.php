@@ -4,12 +4,12 @@ namespace App\Http\Livewire\CustomerUser;
 
 use App\Models\Country;
 use App\Models\Customer;
-use App\Models\Genero;
+
 use App\Models\Rol;
 use App\Models\UsuarioRol;
 use App\Models\WhaEnvios;
 use App\User;
-use Illuminate\Contracts\Validation\Rule;
+
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Livewire\Component;
@@ -26,19 +26,29 @@ class CustomerUserComponent extends Component
     public $search = '';
     public $opcion = 0;
 
+    public $clienteSeleccionado = '';
+
+    private function clientes()
+    {
+        return Customer::where('company_id', Auth::user()->company_id);
+    }
+
     public function cargarDatosModal($id)
     {
-        $customer = Customer::find($id);
+        $customer = $this->clientes()->whereNull('user_id')->findOrFail($id);
+        $this->resetValidation();
+        $this->clienteSeleccionado = trim($customer->nombres . ' ' . $customer->apellidos);
         $this->usuario = $customer->numero_documento;
         $this->clave = $customer->numero_documento;
         $this->id_seleccionado = $id;
+        $this->dispatchBrowserEvent('abrirUsuario');
     }
 
     public function enviarClaveWhatsapp($id)
     {
-        $customer = Customer::find($id);
+        $customer = $this->clientes()->whereNotNull('user_id')->findOrFail($id);
         $clave = $this->generarClave(8);
-        $usuario = User::find($customer->user_id);
+        $usuario = User::where('company_id', Auth::user()->company_id)->findOrFail($customer->user_id);
         $usuario->password = Hash::make($clave);
         $usuario->remember_token = bcrypt($clave);
         $usuario->token = $clave;
@@ -96,7 +106,7 @@ class CustomerUserComponent extends Component
             "clave" => "required",
         ]);
 
-        $customer = Customer::find($this->id_seleccionado);
+        $customer = $this->clientes()->whereNull('user_id')->findOrFail($this->id_seleccionado);
         $usuario = new User();
         $usuario->company_id = Auth::user()->company_id;
         $usuario->company_varias = Auth::user()->company_id;
@@ -129,6 +139,7 @@ class CustomerUserComponent extends Component
         //empatar customer con usuario
         $customer->user_id = $usuario->id;
         $customer->save();
+        $this->reset('clave', 'usuario', 'id_seleccionado', 'clienteSeleccionado');
         $this->dispatchBrowserEvent('closeModal');
         $color = 'success';
         $mensaje = 'Usuario Creado correctamente';
@@ -140,33 +151,46 @@ class CustomerUserComponent extends Component
         $this->dispatchBrowserEvent('alerta', $data);
     }
 
+    public function updatingSearch()
+    {
+        $this->resetPage();
+    }
+
+    public function updatingOpcion()
+    {
+        $this->resetPage();
+    }
+
+    public function limpiarFiltros()
+    {
+        $this->reset('search', 'opcion');
+        $this->resetPage();
+    }
+
     public function render()
     {
-        if ($this->opcion == 0) {
-            $customer = Customer::where('customer.company_id', Auth::user()->company_id)
-                ->where('numero_documento', 'like', '%' . $this->search . '%')
-                ->orwhere('nombres', 'like', '%' . $this->search . '%')
-                ->orwhere('apellidos', 'like', '%' . $this->search . '%')
-                ->paginate(10);
-        } elseif ($this->opcion == 1) {
-            $customer = Customer::where('customer.company_id', Auth::user()->company_id)
-                ->where(function ($query) {
-                    $query->where('numero_documento', 'like', '%' . $this->search . '%')
-                        ->orWhere('nombres', 'like', '%' . $this->search . '%')
-                        ->orWhere('apellidos', 'like', '%' . $this->search . '%');
-                })
-                ->whereNotNull('customer.user_id')
-                ->paginate(10);
-        } else {
-            $customer = Customer::where('company_id', Auth::user()->company_id)
-                ->where(function ($query) {
-                    $query->where('numero_documento', 'like', '%' . $this->search . '%')
-                        ->orWhere('nombres', 'like', '%' . $this->search . '%')
-                        ->orWhere('apellidos', 'like', '%' . $this->search . '%');
-                })
-                ->whereNull('user_id')
-                ->paginate(10);
+        $query = $this->clientes();
+        foreach (preg_split('/\s+/u', trim($this->search), -1, PREG_SPLIT_NO_EMPTY) as $palabra) {
+            $query->where(function ($campos) use ($palabra) {
+                $valor = '%' . $palabra . '%';
+                $campos->where('numero_documento', 'like', $valor)
+                    ->orWhere('nombres', 'like', $valor)
+                    ->orWhere('apellidos', 'like', $valor);
+            });
         }
+
+        if ($this->opcion == 1) {
+            $query->whereNotNull('user_id');
+        } elseif ($this->opcion == 2) {
+            $query->whereNull('user_id');
+        }
+
+        $customer = $query->orderBy('apellidos')->orderBy('nombres')->orderBy('id')->paginate(10);
+        if ($customer->currentPage() > $customer->lastPage()) {
+            $this->gotoPage($customer->lastPage());
+            $customer = $query->paginate(10, ['*'], 'page', $customer->lastPage());
+        }
+
         return view('livewire.customer-user.customer-user-component', compact('customer'));
     }
 }
