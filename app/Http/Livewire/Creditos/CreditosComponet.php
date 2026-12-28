@@ -2604,17 +2604,15 @@ class CreditosComponet extends Component
             // El evento de creación del movimiento consulta la forma de pago para distinguir caja de banco.
             $credito->forma_pago_id = $this->formaPagoEntregaCredito;
             $credito->save();
+            $this->descargarBalorBoveda($id);
+            $movimiento = $this->movimientoCreditoCuentaEmpresa($id, $llevaContabilidad, $cuentaContableHaber);
             $movimientoCliente = null;
             if ($esEfectivo) {
-                $movimiento = $this->movimientoCreditoCuentaEmpresa($id, $llevaContabilidad, $cuentaContableHaber);
                 $movimientoCliente = $this->movimientoCreditoCuentaCliente(
                     $id,
                     $this->cuenta_credito,
                     $requiereEncajeEnCuenta ? $credito->encaje_valor : 0
                 );
-            } else {
-                $this->descargarBalorBoveda($id);
-                $movimiento = $this->movimientoCreditoCuentaEmpresa($id, $llevaContabilidad, $cuentaContableHaber);
             }
 
             $credito->date_verified = date('Y-m-d');
@@ -3651,10 +3649,11 @@ class CreditosComponet extends Component
 
     public function descargarBalorBoveda($id)
     {
-        $credito = CreditFolderHeader::find($id);
-        $bovedas = Bovedas::where('status', 1)->where('principal', 1)->first();
+        $credito = CreditFolderHeader::where('company_id', Auth::user()->company_id)->findOrFail($id);
+        $bovedas = Bovedas::where('company_id', $credito->company_id)->where('status', 1)->where('principal', 1)->first();
         if ($bovedas) {
-            $operacion = OperacionesDescargoBovedas::where('nombre_corto', 'EVC')->first();
+            $operacion = OperacionesDescargoBovedas::where('company_id', $credito->company_id)
+                ->where('nombre_corto', 'EVC')->firstOrFail();
             $solicitud = new DescargoBovedasHeader();
             $solicitud->company_id = Auth::user()->company_id;
             $solicitud->credit_folder_header_id = $id;
@@ -3665,7 +3664,7 @@ class CreditosComponet extends Component
             $solicitud->observacion = $operacion->descripcion . ' numero ' . $credito->code;
             $solicitud->fecha_creacion = date('Y-m-d');
             $solicitud->estado = 'FINALIZADO';
-            $solicitud->bancos_id = ($this->obligarCuentaInterna == 1) ? $this->banco_id : null;
+            $solicitud->bancos_id = null;
             $solicitud->save();
         } else {
             $color = 'danger';

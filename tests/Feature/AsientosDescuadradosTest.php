@@ -325,6 +325,27 @@ class AsientosDescuadradosTest extends TestCase
             'bancos_id' => 1, 'valor' => 100, 'fecha_creacion' => '2026-10-13']);
     }
 
+    public function testEntregaDeValoresSoloGeneraAsientoDeBovedaEnEfectivo()
+    {
+        Schema::create('formas_pago', function (Blueprint $table) {
+            $table->increments('id');
+            $table->boolean('credito_descargo_boveda');
+        });
+        Company::create(['id' => 10, 'contabilidad' => 1, 'fecha_inicio_contable' => '2020-01-01']);
+        DB::table('operaciones_descargo_bovedas')->insert(['id' => 2, 'company_id' => 10, 'nombre_corto' => 'EVC']);
+        foreach ([0, 1] as $efectivo) {
+            $forma = DB::table('formas_pago')->insertGetId(['credito_descargo_boveda' => $efectivo]);
+            $credito = DB::table('credit_folder_headers')->insertGetId(['company_id' => 10, 'forma_pago_id' => $forma]);
+            $descargo = DescargoBovedasHeader::create(['company_id' => 10, 'credit_folder_header_id' => $credito,
+                'operaciones_descargo_bovedas_id' => 2, 'estado' => 'FINALIZADO', 'status' => 1,
+                'valor' => 100, 'fecha_creacion' => '2026-10-13']);
+            $asientos = AsientosHeader::where('descargo_bovedas_header_id', $descargo->id);
+            $this->assertSame($efectivo, $asientos->count());
+            AsientosHeader::recalcularAsientosBovedas($descargo->id);
+            $this->assertSame($efectivo, $asientos->count());
+        }
+    }
+
     public function testUnbalancedEntryIsSavedAndRecalculationDoesNotDuplicateIt()
     {
         $result = AsientosHeader::recalcularAsientosBovedas(1);

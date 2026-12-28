@@ -1095,6 +1095,15 @@ class AsientosHeader extends Model
         if (!$origen) {
             return ['code' => '404', 'msg' => 'No existe el descargo de boveda para generar el asiento.'];
         }
+        // Conservar el descargo operativo sin crear un asiento ni un pendiente para pagos bancarios.
+        if (OperacionesDescargoBovedas::whereKey($origen->operaciones_descargo_bovedas_id)
+            ->where('nombre_corto', 'EVC')->exists()) {
+            $formaId = CreditFolderHeader::where('company_id', $origen->company_id)
+                ->whereKey($origen->credit_folder_header_id)->value('forma_pago_id');
+            if (!$formaId || !FormasPago::whereKey($formaId)->where('credito_descargo_boveda', 1)->exists()) {
+                return ['code' => '204', 'msg' => 'El asiento de entrega de valores solo aplica a desembolsos en efectivo.'];
+            }
+        }
         $resultado = self::recalcularAsientosBovedasConfigurados($id);
         if (in_array($resultado['code'] ?? null, ['201', '202'], true)) {
             return self::crearAsientoPendiente($id, 'descargo_bovedas_header', $resultado['msg']);
