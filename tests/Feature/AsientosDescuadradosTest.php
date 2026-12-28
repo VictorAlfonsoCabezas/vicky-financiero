@@ -325,7 +325,7 @@ class AsientosDescuadradosTest extends TestCase
             'bancos_id' => 1, 'valor' => 100, 'fecha_creacion' => '2026-10-13']);
     }
 
-    public function testEntregaDeValoresSoloGeneraAsientoDeBovedaEnEfectivo()
+    public function testEntregaDeValoresNoGeneraAsientoDeBovedaEnNingunaFormaDePago()
     {
         Schema::create('formas_pago', function (Blueprint $table) {
             $table->increments('id');
@@ -340,9 +340,10 @@ class AsientosDescuadradosTest extends TestCase
                 'operaciones_descargo_bovedas_id' => 2, 'estado' => 'FINALIZADO', 'status' => 1,
                 'valor' => 100, 'fecha_creacion' => '2026-10-13']);
             $asientos = AsientosHeader::where('descargo_bovedas_header_id', $descargo->id);
-            $this->assertSame($efectivo, $asientos->count());
-            AsientosHeader::recalcularAsientosBovedas($descargo->id);
-            $this->assertSame($efectivo, $asientos->count());
+            $this->assertSame(0, $asientos->count());
+            $resultado = AsientosHeader::recalcularAsientosBovedas($descargo->id);
+            $this->assertSame('204', $resultado['code']);
+            $this->assertSame(0, $asientos->count());
         }
     }
 
