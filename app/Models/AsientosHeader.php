@@ -46,6 +46,15 @@ class AsientosHeader extends Model
         });
     }
 
+    public static function diarioGasto($id)
+    {
+        // Los egresos también llevan gasto_id, pero tienen movimiento propio.
+        return self::where('company_id', Auth::user()->company_id)
+            ->where('gasto_id', $id)
+            ->whereNull('customer_movimiento_id')
+            ->where('status', true);
+    }
+
     public function company()
     {
         return $this->belongsTo('App\Models\Company', 'company_id');
@@ -520,17 +529,8 @@ class AsientosHeader extends Model
                         break;
                     case 'gastos':
                         //Cabecera de Asiento
-                        $existeAsientoHeader = AsientosHeader::where('company_id', Auth::user()->company_id)
-                            ->where('status', true)
-                            ->where('gasto_id', $id)
-                            ->exists();
-
-                        if ($existeAsientoHeader) {
-                            $asientosHeader = AsientosHeader::where('company_id', Auth::user()->company_id)
-                                ->where('status', true)
-                                ->where('gasto_id', $id)
-                                ->first();
-                        } else {
+                        $asientosHeader = self::diarioGasto($id)->first();
+                        if (!$asientosHeader) {
                             $asientosHeader = new AsientosHeader();
                             $asientosHeader->company_id = Auth::user()->company_id;
                         }
@@ -1251,7 +1251,7 @@ class AsientosHeader extends Model
                 return true;
                 break;
             case 'gastos':
-                $asientosHeader = AsientosHeader::where('gasto_id', $id)->first();
+                $asientosHeader = self::diarioGasto($id)->first();
                 break;
         }
 
@@ -1311,7 +1311,11 @@ class AsientosHeader extends Model
             $campos = ['customer_movimientos' => 'customer_movimiento_id',
                 'gastos' => 'gasto_id', 'descargo_bovedas_header' => 'descargo_bovedas_header_id'];
             $origen = $modelos[$table]::where('company_id', $companyId)->findOrFail($id);
-            $asiento = self::whereNull('adicional_ahorro')->firstOrNew(['company_id' => $companyId, $campos[$table] => $id, 'status' => true]);
+            $query = self::whereNull('adicional_ahorro');
+            if ($table === 'gastos') {
+                $query->whereNull('customer_movimiento_id');
+            }
+            $asiento = $query->firstOrNew(['company_id' => $companyId, $campos[$table] => $id, 'status' => true]);
             if (!$asiento->exists) {
                 $asiento->manual = false;
                 $asiento->fecha_contable = $table === 'customer_movimientos'

@@ -399,7 +399,7 @@ class GastoComponent extends Component
 
     public function aprobar($id)
     {
-        $gasto = Gastos::find($id);
+        $gasto = Gastos::where('company_id', Auth::user()->company_id)->find($id);
 
         if (!$gasto) {
             $this->dispatchBrowserEvent('alertaGrande', [
@@ -492,6 +492,23 @@ class GastoComponent extends Component
 
         $this->validate($rules, $messages);
 
+        try {
+            DB::transaction(function () use ($id, $valorAprobado) {
+                $gasto = Gastos::where('company_id', Auth::user()->company_id)
+                    ->where('estado', 'PENDIENTE')->lockForUpdate()->findOrFail($id);
+                $this->guardarAprobacion($gasto, $valorAprobado);
+            });
+        } catch (\Throwable $e) {
+            $this->dispatchBrowserEvent('alertaGrande', [
+                'titulo' => 'No se pudo aprobar el gasto',
+                'color' => 'danger',
+                'mensaje' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    private function guardarAprobacion(Gastos $gasto, $valorAprobado)
+    {
         // =========================================================
         // OBTENER CUENTAS DEL GASTO
         // =========================================================
@@ -586,7 +603,10 @@ class GastoComponent extends Component
             $gasto->fecha_autorizacion = null;
         }
 
-        $gasto->save();
+        // El diario se genera explícitamente después de guardar los impuestos.
+        Gastos::withoutEvents(function () use ($gasto) {
+            $gasto->save();
+        });
 
         // =========================================================
         // SI NO TIENE IMPUESTOS -> DEJAR SOLO IMPUESTO 0%
@@ -612,11 +632,7 @@ class GastoComponent extends Component
         $respuestaAsiento = AsientosHeader::recalcularAsientos($gasto->id, 'gastos');
 
         if (($respuestaAsiento['code'] ?? null) !== '200') {
-            $this->dispatchBrowserEvent('alerta', [
-                'titulo' => 'Contabilidad',
-                'color' => 'warning',
-                'mensaje' => $respuestaAsiento['msg'] ?? 'No se pudo generar el asiento del gasto.'
-            ]);
+            throw new \RuntimeException($respuestaAsiento['msg'] ?? 'No se pudo generar el asiento del gasto.');
         }
 
         $this->dispatchBrowserEvent('closeModal');
@@ -653,9 +669,27 @@ class GastoComponent extends Component
 
     public function pagado($id)
     {
-        $gasto = Gastos::find($id);
-        $gasto->estado = 'PAGADO';
-        $gasto->save();
+        try {
+            DB::transaction(function () use ($id) {
+                $gasto = $this->prepararGastoParaPago($id);
+                $gasto->estado = 'PAGADO';
+                $gasto->save();
+            });
+        } catch (\Throwable $e) {
+            $this->dispatchBrowserEvent('alertaGrande', [
+                'titulo' => 'No se pudo marcar el gasto como pagado',
+                'color' => 'danger',
+                'mensaje' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    private function prepararGastoParaPago($id)
+    {
+        $gasto = Gastos::where('company_id', Auth::user()->company_id)
+            ->where('estado', 'APROBADO')->lockForUpdate()->findOrFail($id);
+        $gasto->asegurarDiarioParaPago();
+        return $gasto;
     }
 
     public function guardarTransaccion($id, $gastos_forma_pagos_id, $forma_pago_id, $fecha)
@@ -981,7 +1015,9 @@ class GastoComponent extends Component
         $this->validate($rules);
 
         try {
-            DB::transaction(function () {
+            $resultadoPago = DB::transaction(function () {
+                $this->prepararGastoParaPago($this->id_seleccionado);
+
                 $fechaPago = Carbon::parse($this->fecha_creacion)
                     ->setTimeFrom(now());
 
@@ -1008,6 +1044,7 @@ class GastoComponent extends Component
                 if (($resultado['code'] ?? null) !== '200') {
                     throw new \RuntimeException($resultado['msg'] ?? 'No se pudo crear el asiento contable del pago.');
                 }
+                return $resultado;
             });
         } catch (\Throwable $e) {
             $this->dispatchBrowserEvent('alertaGrande', [
@@ -1026,7 +1063,8 @@ class GastoComponent extends Component
         $this->dispatchBrowserEvent('alerta', [
             'titulo' => 'Correcto',
             'color' => 'success',
-            'mensaje' => 'La forma de pago y su asiento se registraron correctamente.',
+            'mensaje' => 'Pago registrado. ' . (!empty($resultadoPago['skipped']) || !empty($resultadoPago['warning'])
+                ? $resultadoPago['msg'] : 'Se generó el asiento de egreso.'),
         ]);
     }
 

@@ -91,9 +91,16 @@ class Gastos extends Model
         });
 
         self::updated(function ($model) {
+            // Pagar o quitar un abono no cambia la factura.
+            $estados = ['APROBADO', 'PAGADO'];
+            if (in_array($model->getOriginal('estado'), $estados, true)
+                && in_array($model->estado, $estados, true)
+                && !array_diff(array_keys($model->getChanges()), ['estado', 'updated_at'])) {
+                return;
+            }
             if (self::debeGenerarAsiento($model)) {
                 AsientosHeader::recalcularAsientos($model->id, 'gastos');
-            } elseif ($model->wasChanged('estado')) {
+            } elseif ($model->wasChanged('estado') && !in_array($model->estado, $estados, true)) {
                 AsientosHeader::borrarAsientos($model->id, 'gastos');
             }
         });
@@ -107,10 +114,25 @@ class Gastos extends Model
         });
     }
 
+    public function asegurarDiarioParaPago()
+    {
+        $diario = AsientosHeader::diarioGasto($this->id)->first();
+        if ($diario && !$diario->pendiente_contable) {
+            return;
+        }
+        if (!$this->fecha_emision && !$this->fecha_aprobacion && $this->company->puedeContabilizar()) {
+            throw new \RuntimeException('El gasto requiere fecha de emisión o aprobación para generar el diario.');
+        }
+        $resultado = AsientosHeader::recalcularAsientos($this->id, 'gastos');
+        if (($resultado['code'] ?? null) !== '200') {
+            throw new \RuntimeException($resultado['msg'] ?? 'No se pudo generar el diario del gasto.');
+        }
+    }
+
     private static function debeGenerarAsiento($gasto)
     {
         return in_array($gasto->estado, ['APROBADO', 'PAGADO'], true)
             && !empty($gasto->user_aprueba_id)
-            && !empty($gasto->fecha_emision);
+            && (!empty($gasto->fecha_emision) || !empty($gasto->fecha_aprobacion));
     }
 }

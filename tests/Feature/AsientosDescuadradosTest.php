@@ -546,6 +546,65 @@ class AsientosDescuadradosTest extends TestCase
         $this->assertStringContainsString('registro ID 1', AsientosHeader::first()->observacion);
     }
 
+    public function testAprobacionRevierteGastoYCuentaSiFallaElDiario()
+    {
+        $this->configurarMovimiento();
+        DB::statement('CREATE TABLE gastos_impuestos (gastos_id INTEGER)');
+        DB::statement('CREATE TABLE impuestos (codigo INTEGER)');
+        $gasto = Gastos::create(['company_id' => 10, 'estado' => 'PENDIENTE', 'valor' => 100]);
+        $cuenta = GastosPlanCuentas::create(['company_id' => 10, 'gasto_id' => $gasto->id,
+            'plan_cuentas_id' => 1, 'valor' => 100]);
+        $componente = new \App\Http\Livewire\Gasto\GastoComponent();
+        $componente->subtotal_descuento = 90;
+        DB::statement("CREATE TRIGGER fallo BEFORE INSERT ON asientos_header BEGIN SELECT RAISE(ABORT, 'fallo'); END");
+        $componente->aprobar($gasto->id);
+        $this->assertSame('PENDIENTE', $gasto->fresh()->estado);
+        $this->assertEquals(100, $cuenta->fresh()->valor);
+        DB::statement('DROP TRIGGER fallo');
+        $componente->aprobar($gasto->id);
+        $this->assertSame('APROBADO', $gasto->fresh()->estado);
+        $this->assertEquals(90, $cuenta->fresh()->valor);
+        $this->assertSame(1, AsientosHeader::diarioGasto($gasto->id)->count());
+    }
+
+    public function testAbonosConservanDiarioSinFechaEmisionYEgresosSeparados()
+    {
+        $datos = $this->configurarMovimiento();
+        TypeTransaction::where('id', 1)->update(['name_corto' => 'PPR']);
+        ConfigPlanHeader::where('id', 1)->update(['concepto_id' => 2]);
+        TypeTransaction::create(['id' => 2, 'company_id' => 10, 'name_corto' => 'GAS']);
+        ConfigPlanHeader::create(['id' => 2, 'company_id' => 10, 'type_transaction_id' => 2,
+            'concepto_id' => 1, 'status' => 1]);
+        foreach ([1, 2] as $plan) {
+            ConfigPlanDetalle::create(['company_id' => 10, 'config_plan_header_id' => 2,
+                'plan_cuentas_id' => $plan, 'debe_haber' => $plan === 1 ? 1 : 0, 'status' => 1]);
+        }
+        $gasto = Gastos::create(['company_id' => 10, 'estado' => 'PENDIENTE', 'valor' => 100]);
+        GastosPlanCuentas::create(['company_id' => 10, 'gasto_id' => $gasto->id, 'plan_cuentas_id' => 1, 'valor' => 100]);
+        $gasto->update(['estado' => 'APROBADO', 'fecha_aprobacion' => '2026-10-12', 'user_aprueba_id' => 1]);
+        $this->assertSame(1, AsientosHeader::diarioGasto($gasto->id)->count());
+        AsientosHeader::borrarAsientos($gasto->id, 'gastos');
+        $datos['gastos_id'] = $gasto->id;
+        $datos['valor_movimiento'] = 50;
+        $primero = CustomerMovimiento::create($datos);
+        AsientosHeader::recalcularAsientos($primero->id);
+        $gasto->asegurarDiarioParaPago();
+        $diario = AsientosHeader::diarioGasto($gasto->id)->firstOrFail();
+        $lineas = $diario->detalles()->pluck('id')->all();
+        $this->assertCount(2, $lineas);
+        $gasto->asegurarDiarioParaPago();
+        $gasto->update(['estado' => 'PAGADO']);
+        $segundo = CustomerMovimiento::create($datos);
+        AsientosHeader::recalcularAsientos($segundo->id);
+        $this->assertSame($lineas, $diario->detalles()->pluck('id')->all());
+        $this->assertSame(3, AsientosHeader::where('gasto_id', $gasto->id)->count());
+        foreach ([$primero, $segundo] as $pago) {
+            $egreso = AsientosHeader::where('customer_movimiento_id', $pago->id)->firstOrFail();
+            $this->assertEquals(2, $egreso->concepto_id);
+            $this->assertEquals(50, AsientosHeader::totales($egreso->id)['debe']);
+        }
+    }
+
     public function testApprovedExpenseKeepsPendingAccounting()
     {
         $this->configurarMovimiento();
