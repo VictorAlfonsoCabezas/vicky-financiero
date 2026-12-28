@@ -506,29 +506,31 @@ class AsientosComponent extends Component
             ->where('status', true)
             ->get();
 
-        $planCuentas = PlanCuentas::where('company_id', Auth::user()->company_id)->where('status', true)->get();
 
         $sedes = Sedes::where('company_id', Auth::user()->company_id)
             ->where('status', true)
             ->get();
 
-        $planCuentasBuscador = $this->search !== ''
+        $termino = trim($this->search);
+        $planCuentasBuscador = $termino !== ''
             ? PlanCuentas::where('company_id', Auth::user()->company_id)
-            ->where('status', true)
-            ->where(
-                function ($q) {
-                    return $q->where('nombre', 'like', "%{$this->search}%")
-                        ->orWhere('codigo', 'like', "%{$this->search}%");
-                }
-            )
-            ->paginate(10)
+                ->where('status', true)
+                ->where(function ($q) use ($termino) {
+                    $q->where('codigo', 'like', "%{$termino}%")
+                        ->orWhere('nombre', 'like', "%{$termino}%");
+                })
+                ->orderByRaw('CASE WHEN codigo = ? THEN 0 WHEN codigo LIKE ? THEN 1 ELSE 2 END', [
+                    $termino, $termino . '%',
+                ])
+                ->orderBy('codigo')
+                ->orderBy('id')
+                ->get(['id', 'codigo', 'nombre'])
             : collect();
 
         return view(
             'livewire.asientos.asientos-component',
             compact(
                 'asientosHeader',
-                'planCuentas',
                 'tipoConceptos',
                 'sedes',
                 'planCuentasBuscador'
