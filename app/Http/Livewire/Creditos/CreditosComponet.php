@@ -3617,7 +3617,8 @@ class CreditosComponet extends Component
             "user_created_id" => Auth::user()->id,
             "date_created" => date('Y-m-d'),
             "hour_created" => date("H:i:s"),
-            "banco_id" => $this->banco_id,
+            // Este abono se genera solo en efectivo, aunque antes se haya seleccionado un banco.
+            "banco_id" => null,
         ];
 
         $movimientos = CustomerMovimiento::create($data);

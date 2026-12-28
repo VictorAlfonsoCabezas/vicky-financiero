@@ -470,6 +470,29 @@ class AsientosDescuadradosTest extends TestCase
             'banco_id' => 1, 'date_created' => '2026-10-13', 'hour_created' => '12:00:00', 'status' => 1];
     }
 
+    public function testIngresoSeleccionaCajaSinBancoYBancoEnTransferencia()
+    {
+        $datos = $this->configurarMovimiento();
+        TypeTransaction::whereKey(1)->update(['name_corto' => 'IN']);
+        PlanCuentas::whereKey(1)->update(['codigo' => '1.1.01.05.01']);
+        PlanCuentas::whereKey(2)->update(['codigo' => '2.1.01.35.01', 'banco_id' => null]);
+        PlanCuentas::create(['id' => 3, 'company_id' => 10, 'codigo' => '1.1.03.05', 'banco_id' => 5]);
+        ConfigPlanDetalle::create(['company_id' => 10, 'config_plan_header_id' => 1,
+            'plan_cuentas_id' => 3, 'debe_haber' => 1, 'campo_foraneo' => 'valor_movimiento', 'status' => 1]);
+
+        foreach ([null, '', 0, '0', 5] as $banco) {
+            $datos['banco_id'] = $banco;
+            $movimiento = CustomerMovimiento::create($datos);
+            AsientosHeader::recalcularAsientos($movimiento->id);
+            $id = AsientosHeader::where('customer_movimiento_id', $movimiento->id)->firstOrFail()->id;
+            $lineas = AsientosDetalle::where('asientos_header_id', $id)->get();
+            $this->assertCount(2, $lineas);
+            $this->assertEquals($banco ? 3 : 1, $lineas->firstWhere('debe_haber', 1)->plan_cuentas_id);
+            $this->assertEquals(2, $lineas->firstWhere('debe_haber', 0)->plan_cuentas_id);
+            $this->assertTrue(AsientosHeader::estaCuadrado($id));
+        }
+    }
+
     /** @dataProvider configuracionesFaltantes */
     public function testMissingConfigurationCreatesPendingEntryAndKeepsTransaction($caso)
     {

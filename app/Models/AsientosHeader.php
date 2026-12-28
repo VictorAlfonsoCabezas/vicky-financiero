@@ -1047,7 +1047,8 @@ class AsientosHeader extends Model
                                 continue;
                             }
 
-                            $movimientoBancoId = $movimientos->banco_id ?? null;
+                            // Los ingresos anteriores pueden guardar el banco vacío o en cero.
+                            $movimientoBancoId = $movimientos->banco_id ?: null;
                             if ($planCuentas->banco_id !== null && (int) $movimientoBancoId !== (int) $planCuentas->banco_id) {
                                 continue;
                             }
