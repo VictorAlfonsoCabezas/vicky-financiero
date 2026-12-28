@@ -567,9 +567,19 @@ class AsientosDescuadradosTest extends TestCase
         $this->assertSame(1, AsientosHeader::diarioGasto($gasto->id)->count());
     }
 
-    public function testAbonosConservanDiarioSinFechaEmisionYEgresosSeparados()
+    public function fechasDeGasto()
+    {
+        return [
+            'sin emisión' => [null, '2026-10-12', '2026-10-13'],
+            'emisión anterior al pago' => ['2025-12-28', '2025-12-28', '2025-12-28'],
+        ];
+    }
+
+    /** @dataProvider fechasDeGasto */
+    public function testAbonosConservanDiarioYEgresosSeparados($emision, $fechaDiario, $fechaEgreso)
     {
         $datos = $this->configurarMovimiento();
+        Company::where('id', 10)->update(['fecha_inicio_contable' => '2025-01-01']);
         TypeTransaction::where('id', 1)->update(['name_corto' => 'PPR']);
         ConfigPlanHeader::where('id', 1)->update(['concepto_id' => 2]);
         TypeTransaction::create(['id' => 2, 'company_id' => 10, 'name_corto' => 'GAS']);
@@ -581,6 +591,7 @@ class AsientosDescuadradosTest extends TestCase
         }
         $gasto = Gastos::create(['company_id' => 10, 'estado' => 'PENDIENTE', 'valor' => 100]);
         GastosPlanCuentas::create(['company_id' => 10, 'gasto_id' => $gasto->id, 'plan_cuentas_id' => 1, 'valor' => 100]);
+        $gasto->fecha_emision = $emision;
         $gasto->update(['estado' => 'APROBADO', 'fecha_aprobacion' => '2026-10-12', 'user_aprueba_id' => 1]);
         $this->assertSame(1, AsientosHeader::diarioGasto($gasto->id)->count());
         AsientosHeader::borrarAsientos($gasto->id, 'gastos');
@@ -590,6 +601,8 @@ class AsientosDescuadradosTest extends TestCase
         AsientosHeader::recalcularAsientos($primero->id);
         $gasto->asegurarDiarioParaPago();
         $diario = AsientosHeader::diarioGasto($gasto->id)->firstOrFail();
+        $this->assertSame($fechaDiario, $diario->fecha_contable);
+        $this->assertSame(2, $diario->detalles()->where('fecha_contable', $fechaDiario)->count());
         $lineas = $diario->detalles()->pluck('id')->all();
         $this->assertCount(2, $lineas);
         $gasto->asegurarDiarioParaPago();
@@ -601,6 +614,9 @@ class AsientosDescuadradosTest extends TestCase
         foreach ([$primero, $segundo] as $pago) {
             $egreso = AsientosHeader::where('customer_movimiento_id', $pago->id)->firstOrFail();
             $this->assertEquals(2, $egreso->concepto_id);
+            $this->assertSame('2026-10-13', $pago->fresh()->date_created);
+            $this->assertSame($fechaEgreso . ' 12:00:00', $egreso->fecha_contable);
+            $this->assertSame(2, $egreso->detalles()->where('fecha_contable', $egreso->fecha_contable)->count());
             $this->assertEquals(50, AsientosHeader::totales($egreso->id)['debe']);
         }
     }

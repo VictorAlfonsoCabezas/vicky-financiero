@@ -120,6 +120,13 @@ class AsientosHeader extends Model
         }
         $fecha = $general ? $origen->fecha_contable
             : ($table === 'gastos' ? ($origen->fecha_emision ?: $origen->fecha_aprobacion) : $origen->date_created);
+        if (!$general && $table === 'customer_movimientos' && $origen->gastos_id
+            && TypeTransaction::where('company_id', $origen->company_id)
+                ->where('id', $origen->type_transaction_id)->where('name_corto', 'PPR')->exists()) {
+            // La fecha del movimiento conserva el día real del pago.
+            $fecha = Gastos::where('company_id', $origen->company_id)
+                ->where('id', $origen->gastos_id)->value('fecha_emision') ?: $fecha;
+        }
         if ($company && !$company->puedeContabilizar($fecha)) {
             return ['code' => '200', 'skipped' => true, 'msg' => 'La contabilidad no aplica para la fecha de esta operacion.'];
         }
@@ -143,9 +150,9 @@ class AsientosHeader extends Model
             }
         }
 
-        $resultado = self::recalcularAsientosConfigurados($id, $table, $general, $typeTransaction);
+        $resultado = self::recalcularAsientosConfigurados($id, $table, $general, $typeTransaction, $fecha);
         if (in_array($resultado['code'] ?? null, ['201', '202', '204', '500'], true)) {
-            $resultado = self::crearAsientoPendiente($id, $table, $resultado['msg'], $general);
+            $resultado = self::crearAsientoPendiente($id, $table, $resultado['msg'], $general, $fecha);
         }
         if (!$general && $table === 'customer_movimientos' && $origen->config_plan_ahorro_id
             && !$origen->config_plan_regla_id && FormasPago::esTransferenciaDelMovimiento($origen)) {
@@ -314,7 +321,7 @@ class AsientosHeader extends Model
         ];
     }
 
-    private static function recalcularAsientosConfigurados($id, $table, $general, $typeTransaction)
+    private static function recalcularAsientosConfigurados($id, $table, $general, $typeTransaction, $fecha)
     {
         // Mensaje por defecto
         $data = [
@@ -341,7 +348,7 @@ class AsientosHeader extends Model
                     ];
                 }
 
-                $fechaContable = $general ? date('Y-m-d') : $movimientos->date_created;
+                $fechaContable = $general ? date('Y-m-d') : $fecha;
                 if ($general && ($transaction->name_corto !== 'EUS'
                     || !AsientosDetalle::where('asientos_header_id', $id)->where('company_id', Auth::user()->company_id)->where('debe_haber', true)->exists()
                     || !AsientosDetalle::where('asientos_header_id', $id)->where('company_id', Auth::user()->company_id)->where('debe_haber', false)->exists())) {
@@ -498,7 +505,7 @@ class AsientosHeader extends Model
                             $asientosHeader->company_id = Auth::user()->company_id;
                         }
                         $asientosHeader->manual = false;
-                        $asientosHeader->fecha_contable = $general ? $asientosHeader->fecha_contable : $movimientos->date_created . ' ' . $movimientos->hour_created;
+                        $asientosHeader->fecha_contable = $general ? $asientosHeader->fecha_contable : $fechaContable . ' ' . $movimientos->hour_created;
                         $asientosHeader->fecha_creacion = date('Y-m-d H:i:s');
                         $asientosHeader->user_created = $general ? $asientosHeader->user_created : $movimientos->user_created_id;
                         $asientosHeader->concepto_id = $configHeader->concepto_id;
@@ -611,7 +618,7 @@ class AsientosHeader extends Model
                                 $asientosDetalle->valor = $valorFinal;
                                 $asientosDetalle->sedes_centro_costos_id = AsientosHeader::buscarSedesCentroCostos($movimientos->user_created_id);
                                 $asientosDetalle->debe_haber = $value->debe_haber;
-                                $asientosDetalle->fecha_contable = $movimientos->date_created . ' ' . $movimientos->hour_created;
+                                $asientosDetalle->fecha_contable = $asientosHeader->fecha_contable;
                                 $asientosDetalle->fecha_creacion = date('Y-m-d H:i:s');
                                 $asientosDetalle->user_created = $movimientos->user_created_id;
                                 $asientosDetalle->observacion = 'ASIENTO AUTOMATICO';
@@ -625,7 +632,7 @@ class AsientosHeader extends Model
                                 $asientosDetalle->valor = $valorFinal;
                                 $asientosDetalle->sedes_centro_costos_id = AsientosHeader::buscarSedesCentroCostos($movimientos->user_created_id);
                                 $asientosDetalle->debe_haber = $value->debe_haber;
-                                $asientosDetalle->fecha_contable = $movimientos->date_created . ' ' . $movimientos->hour_created;
+                                $asientosDetalle->fecha_contable = $asientosHeader->fecha_contable;
                                 $asientosDetalle->fecha_creacion = date('Y-m-d H:i:s');
                                 $asientosDetalle->user_created = $movimientos->user_created_id;
                                 $asientosDetalle->observacion = 'ASIENTO AUTOMATICO';
@@ -1300,7 +1307,7 @@ class AsientosHeader extends Model
             ->whereIn('id', $ids)->count() !== $ids->count();
     }
 
-    public static function crearAsientoPendiente($id, $table, $motivo, $general = false)
+    public static function crearAsientoPendiente($id, $table, $motivo, $general = false, $fecha = null)
     {
         $companyId = Auth::user()->company_id;
         if ($general) {
@@ -1319,7 +1326,7 @@ class AsientosHeader extends Model
             if (!$asiento->exists) {
                 $asiento->manual = false;
                 $asiento->fecha_contable = $table === 'customer_movimientos'
-                    ? $origen->date_created . ' ' . $origen->hour_created
+                    ? ($fecha ?: $origen->date_created) . ' ' . $origen->hour_created
                     : ($table === 'gastos' ? ($origen->fecha_emision ?: $origen->fecha_aprobacion) : $origen->fechaParaAsiento());
                 $asiento->fecha_creacion = date('Y-m-d H:i:s');
                 $asiento->user_created = Auth::user()->id;
